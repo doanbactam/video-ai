@@ -135,6 +135,14 @@ impl Request {
                 "embedding or rendering subtitles requires a video"
             );
         }
+        if let Input::Local { path, .. } = &self.input
+            && media::audio_extension(path).is_some()
+        {
+            ensure!(
+                !self.embed && self.layout.is_none() && self.clips.is_none(),
+                "embedding, rendering and clipping require a video source"
+            );
+        }
         if let Some(clips) = self.clips {
             clips.validate()?;
         }
@@ -234,8 +242,7 @@ fn extension(path: &Path, supported: &[&'static str]) -> Option<&'static str> {
 fn download_name(path: &Path) -> Result<String> {
     if let Some(ext) = extension(path, &["srt", "vtt"]) {
         Ok(format!("captions.{ext}"))
-    } else if let Some(ext) = extension(path, &["mp3", "m4a", "aac", "opus", "ogg", "wav", "flac"])
-    {
+    } else if let Some(ext) = media::audio_extension(path) {
         Ok(format!("audio.{ext}"))
     } else {
         Ok(format!(

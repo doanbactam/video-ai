@@ -168,7 +168,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     const newProject = !current.projectVersions.includes(job.id);
     if (newProject) writeVersions([job.id]);
     current.job = job;
-    const sourceVideo = files.find((item) => item.name.startsWith("video."));
+    const sourceVideo = files.find((item) => item.name.startsWith("video.") || item.name.startsWith("audio."));
     current.videoUrl = localVideoUrl || sourceVideo?.url || (newProject ? "" : current.videoUrl);
     renderVersions();
   }

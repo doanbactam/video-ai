@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f9">
+  <title>Codex Agent · OpenCreator</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/agent.css">
+  <script defer src="/agent.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner agent-header">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>OpenCreator</a>
+      <nav aria-label="Công cụ"><a href="/">Video</a><a href="/workspace">Soạn thảo</a><a href="/agent" aria-current="page">Agent</a></nav>
+    </div>
+  </header>
+  <main class="agent-main">
+    <div class="intro">
+      <h1>Codex Agent</h1>
+      <p>Hỏi đáp và xem xét tư liệu trong dự án. Codex đọc các tệp bạn đính kèm với quyền chỉ đọc. Công cụ trong lượt chạy bị giới hạn mạng.</p>
+    </div>
+    <p id="agent-notice" class="agent-notice" role="status" aria-live="polite" hidden></p>
+    <div class="agent-grid">
+      <aside class="card agent-side" aria-label="Dự án Agent">
+        <section>
+          <h2>Dự án</h2>
+          <label for="agent-project" class="sr-only">Chọn dự án</label>
+          <select id="agent-project"><option value="">Chưa có dự án</option></select>
+          <details id="agent-create-project">
+            <summary>Tạo dự án</summary>
+            <form id="agent-project-form" class="agent-create">
+              <label for="agent-project-name">Tên dự án</label>
+              <input type="text" id="agent-project-name" required maxlength="80" autocomplete="off">
+              <button type="submit" class="button-outline">Lưu dự án</button>
+            </form>
+          </details>
+        </section>
+        <section id="agent-thread-panel" hidden>
+          <h2>Hội thoại</h2>
+          <label for="agent-thread" class="sr-only">Chọn hội thoại</label>
+          <select id="agent-thread"><option value="">Chưa có hội thoại</option></select>
+          <details id="agent-create-thread">
+            <summary>Tạo hội thoại</summary>
+            <form id="agent-thread-form" class="agent-create">
+              <label for="agent-thread-name">Tên hội thoại</label>
+              <input type="text" id="agent-thread-name" required maxlength="80" autocomplete="off">
+              <button type="submit" class="button-outline">Lưu hội thoại</button>
+            </form>
+          </details>
+          <a class="agent-link" id="agent-memory-link" href="/extensions#memory">Bộ nhớ và kỹ năng</a>
+        </section>
+        <section id="agent-files-panel" hidden>
+          <h2>Tệp đính kèm</h2>
+          <ul id="agent-file-list"></ul>
+          <label for="agent-file">Thêm tệp văn bản UTF-8</label>
+          <input type="file" id="agent-file">
+          <p class="agent-hint">Tối đa 700 KiB mỗi tệp.</p>
+        </section>
+      </aside>
+      <div class="card agent-chat">
+        <div id="agent-empty">
+          <h2>Mở một hội thoại</h2>
+          <p>Tạo dự án và hội thoại để bắt đầu.</p>
+        </div>
+        <section id="agent-conversation" aria-labelledby="agent-active-title" hidden>
+          <div class="agent-chat-head">
+            <h2 id="agent-active-title"></h2>
+            <button type="button" class="button-outline" id="agent-copy-ids">Sao chép ID</button>
+          </div>
+          <div id="agent-transcript" class="agent-transcript" aria-label="Nội dung hội thoại"></div>
+          <form id="agent-send">
+            <label for="agent-prompt">Tin nhắn</label>
+            <textarea id="agent-prompt" required rows="3" maxlength="12000" placeholder="Ví dụ tóm tắt nội dung hoặc góp ý cho tệp vừa đính kèm"></textarea>
+            <details class="agent-context">
+              <summary>Bối cảnh cho lượt này</summary>
+              <label class="agent-check"><input type="checkbox" id="agent-use-memory"> Dùng bộ nhớ đã lưu</label>
+              <div id="agent-skills"></div>
+            </details>
+            <div class="agent-actions">
+              <button type="submit" class="primary-button" id="agent-submit">Gửi</button>
+              <button type="button" class="button-outline" id="agent-cancel" hidden>Dừng lượt chạy</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
+  </main>
+  <template id="agent-turn-template">
+    <article class="agent-turn">
+      <div class="agent-user"><h3>Bạn</h3><p class="agent-message agent-user-text"></p></div>
+      <div class="agent-assistant">
+        <h3>Codex</h3>
+        <p class="agent-turn-state agent-hint" role="status" hidden></p>
+        <details class="agent-summary" hidden><summary>Tóm tắt phân tích</summary><p class="agent-message"></p></details>
+        <p class="agent-message agent-answer"></p>
+        <details class="agent-activity" hidden><summary>Hoạt động công cụ</summary><ol></ol></details>
+        <p class="agent-error" role="alert" hidden></p>
+      </div>
+    </article>
+  </template>
+</body>
+</html>

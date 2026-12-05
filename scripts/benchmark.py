@@ -42,6 +42,7 @@ def arguments():
     parser.add_argument("--rust-crf", type=int, help="override the Rust render CRF (default 23)")
     parser.add_argument("--baseline", type=Path, help="path to the upstream krillinai-cli binary")
     parser.add_argument("--baseline-cwd", type=Path, help="upstream directory containing config/config.toml")
+    parser.add_argument("--require-matching-output", action="store_true", help="require identical SRT text or decoded render streams")
     parser.add_argument("--runs", type=int, default=4, help="total runs per CLI (default 4)")
     parser.add_argument("--timeout", type=int, default=1800, help="seconds allowed per run")
     args = parser.parse_args()
@@ -49,6 +50,8 @@ def arguments():
         parser.error("--runs and --timeout must be positive")
     if (args.baseline is None) != (args.baseline_cwd is None):
         parser.error("--baseline and --baseline-cwd must be used together")
+    if args.require_matching_output and args.baseline is None:
+        parser.error("--require-matching-output requires --baseline and --baseline-cwd")
     if args.baseline_cwd and not (args.baseline_cwd / "config/config.toml").is_file():
         parser.error("--baseline-cwd must contain config/config.toml")
     if args.captions:
@@ -242,12 +245,15 @@ def compare_render(samples):
 
 def summarize(samples):
     repeated = samples[1:]
+    wall_times = [sample["wall_ms"] for sample in repeated]
     stage_names = []
     if repeated:
         stage_names = sorted(set.intersection(*(set(sample["timings_ms"]) for sample in repeated)))
     return {
         "first_wall_ms": samples[0]["wall_ms"],
-        "repeated_median_wall_ms": statistics.median(sample["wall_ms"] for sample in repeated) if repeated else None,
+        "repeated_median_wall_ms": statistics.median(wall_times) if repeated else None,
+        "repeated_min_wall_ms": min(wall_times) if repeated else None,
+        "repeated_max_wall_ms": max(wall_times) if repeated else None,
         "repeated_median_timings_ms": {
             stage: statistics.median(sample["timings_ms"][stage] for sample in repeated) for stage in stage_names
         },
@@ -302,6 +308,17 @@ def main():
         if args.render:
             report["render_comparison"] = compare_render(samples)
             comparable = report["render_comparison"]["stream_properties_match"]
+            output_matches = comparable and report["render_comparison"]["decoded_hashes_match"]
+        else:
+            tracks = ["source_srt"] if args.source_only else ["source_srt", "translated_srt"]
+            all_runs = [sample for runs in samples.values() for sample in runs]
+            report["subtitle_comparison"] = {
+                track: len({sample[track]["text_sha256"] for sample in all_runs}) == 1 for track in tracks
+            }
+            output_matches = all(report["subtitle_comparison"].values())
+        if args.require_matching_output and not output_matches:
+            print("Benchmark stopped: output differs across the measured runs", file=sys.stderr)
+            return 1
         if comparable:
             comparison = "repeated_median_wall_ms" if args.runs > 1 else "first_wall_ms"
             ratio = report["upstream"][comparison] / report["rust"][comparison]

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=OpenCreator
+Comment=Download, translate and subtitle videos
+Comment[vi]=Tải video, dịch và biên tập phụ đề
+Exec=opencreator-desktop
+TryExec=opencreator-desktop
+Icon=video-x-generic
+Terminal=false
+Categories=AudioVideo;Video;

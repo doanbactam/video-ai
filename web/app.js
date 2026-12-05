@@ -73,6 +73,7 @@ const timingNames = {
 const numberFormat = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 });
 const finished = (stage) => ["done", "failed", "cancelled"].includes(stage);
 const validId = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{1,96}$/.test(id);
+const audioFile = name => /\.(wav|mp3|m4a|aac|flac|opus|ogg|oga|aif|aiff|wma|weba)$/i.test(name || "");
 const busy = () => Boolean(state.upload || (state.job && !finished(state.job.stage)));
 const onlyDownloading = () => state.mode === "url" && downloadOnly.checked;
 const jobPath = (id) => "/api/jobs/" + encodeURIComponent(id);
@@ -89,11 +90,12 @@ function showError(element, text) {
 function updateForm() {
   const isFile = state.mode === "file";
   const captionsOnly = state.mode === "captions";
+  const audioOnly = isFile && audioFile(state.video?.name);
   const withSubtitles = !onlyDownloading();
   const hasCaptions = captionsInput.files.length > 0;
   const working = busy();
   fields.disabled = working;
-  mediaControls.sync(state.mode, onlyDownloading());
+  mediaControls.sync(state.mode, onlyDownloading(), audioOnly);
   for (const mode of modes) {
     const tab = byId(mode + "-tab");
     byId(mode + "-panel").hidden = state.mode !== mode;
@@ -105,7 +107,7 @@ function updateForm() {
   downloadOnly.disabled = state.mode !== "url";
   byId("subtitle-settings").hidden = !withSubtitles;
   byId("source-language").hidden = captionsOnly;
-  byId("embed-row").hidden = captionsOnly;
+  byId("embed-row").hidden = captionsOnly || audioOnly;
   byId("preview-card").hidden = captionsOnly;
   target.disabled = !withSubtitles;
   source.disabled = !withSubtitles || hasCaptions || captionsOnly;
@@ -115,7 +117,7 @@ function updateForm() {
     custom.required = !custom.hidden;
   }
   captionsInput.disabled = !withSubtitles;
-  embed.disabled = !withSubtitles || captionsOnly;
+  embed.disabled = !withSubtitles || captionsOnly || audioOnly;
   byId("source-hint").hidden = !hasCaptions || captionsOnly;
   byId("clear-caption").hidden = !hasCaptions;
   byId("optional-caption").hidden = captionsOnly;
@@ -156,15 +158,16 @@ function showVideoPreview() {
 function selectVideo(file) {
   if (!file) return;
   let error = "";
-  if (!/\.(mp4|mkv|mov|webm|avi|m4v|mpeg|mpg|ts|flv|ogv)$/i.test(file.name)) {
-    error = "Định dạng video chưa được hỗ trợ. Hãy chọn tệp MP4, MKV, MOV hoặc WebM.";
+  if (!audioFile(file.name) && !/\.(mp4|mkv|mov|webm|avi|m4v|mpeg|mpg|ts|flv|ogv)$/i.test(file.name)) {
+    error = "Định dạng chưa được hỗ trợ. Chọn một tệp video hoặc âm thanh.";
   } else if (file.size === 0 || file.size > maxVideoBytes) {
-    error = "Tệp video phải có dung lượng trên 0 byte và tối đa 1 GiB.";
+    error = "Tệp phải có dung lượng trên 0 byte và tối đa 1 GiB.";
   }
   state.video = error ? null : file;
-  setText(byId("file-label"), state.video?.name || "Kéo video vào đây hoặc chọn tệp");
+  setText(byId("file-label"), state.video?.name || "Kéo video hoặc âm thanh vào đây");
   showError(byId("form-error"), error);
   showVideoPreview();
+  updateForm();
 }
 
 function selectedCaptionChanged() {
@@ -218,6 +221,7 @@ function viewableArtifacts(job) {
 }
 
 function artifactTitle(name) {
+  if (name.startsWith("audio.")) return "Âm thanh gốc";
   if (/^translated\.(srt|vtt)$/i.test(name)) return "Phụ đề đã dịch";
   if (/^source\.(srt|vtt)$/i.test(name)) return "Phụ đề gốc";
   if (/^bilingual\./.test(name)) return "Phụ đề song ngữ";
@@ -270,7 +274,17 @@ function renderTimings(timings) {
 }
 
 function showPreviewCaptions(files, jobId) {
-  if (!state.previewUrl || preview.hidden || state.jobVideo !== state.video || state.previewJob === jobId) return;
+  if (state.previewJob === jobId) return;
+  const local = state.previewUrl && state.jobVideo && state.jobVideo === state.video;
+  const sourceMedia = files.find(file => file.name.startsWith("video.") || file.name.startsWith("audio."));
+  if (!local && !sourceMedia) return;
+  if (!local) {
+    preview.src = sourceMedia.url;
+    byId("preview-card").hidden = false;
+    byId("preview-empty").hidden = true;
+    preview.hidden = false;
+    setText(byId("preview-name"), sourceMedia.name);
+  }
   const translated = files.find((file) => file.name === "translated.vtt");
   const original = files.find((file) => file.name === "source.vtt");
   preview.replaceChildren();
@@ -464,7 +478,7 @@ function submitJob(event) {
     if (embed.checked && !embed.disabled) data.append("embed", "true");
     if (captionsInput.files[0]) data.append("captions", captionsInput.files[0]);
   }
-  mediaControls.append(data, state.mode, onlyDownloading());
+  mediaControls.append(data, state.mode, onlyDownloading(), state.mode === "file" && audioFile(state.video?.name));
   if (!subtitleEditor.allowNewJob()) return;
   state.job = null;
   state.jobVideo = state.mode === "file" ? state.video : null;
@@ -548,11 +562,13 @@ async function refreshHistory() {
 }
 
 function restoreJob() {
-  let id;
-  try {
-    id = sessionStorage.getItem(sessionKey);
-  } catch {
-    return;
+  let id = new URLSearchParams(location.search).get("job");
+  if (!validId(id)) {
+    try {
+      id = sessionStorage.getItem(sessionKey);
+    } catch {
+      return;
+    }
   }
   if (validId(id)) {
     state.job = { id, stage: "queued" };

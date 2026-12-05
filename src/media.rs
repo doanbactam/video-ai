@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf, absolute};
 use std::process::Output;
 
@@ -15,6 +17,19 @@ pub use downloader::{
 };
 
 const VIDEO_DEMUXERS: &str = "mov,matroska,webm,avi,mpegts,mpeg,flv,ogg";
+const AUDIO_INPUT_DEMUXERS: &str =
+    "mov,matroska,webm,avi,mpegts,mpeg,flv,ogg,asf,mp3,wav,aac,flac,aiff";
+
+pub fn audio_extension(path: &Path) -> Option<&'static str> {
+    const EXTENSIONS: &[&str] = &[
+        "wav", "mp3", "m4a", "aac", "flac", "opus", "ogg", "oga", "aif", "aiff", "wma", "weba",
+    ];
+    let extension = path.extension()?.to_str()?;
+    EXTENSIONS
+        .iter()
+        .copied()
+        .find(|candidate| extension.eq_ignore_ascii_case(candidate))
+}
 
 pub fn normalize_youtube_url(raw: &str) -> Result<String> {
     let url = Url::parse(raw.trim()).context("Enter a valid YouTube video URL")?;
@@ -54,9 +69,23 @@ pub fn normalize_youtube_url(raw: &str) -> Result<String> {
 
 pub async fn extract_audio(input: &Path, output: &Path) -> Result<()> {
     let output = absolute(output).context("Resolve the audio output path")?;
-    let staged = stage_output(&output)?;
+    let wav_output = audio_extension(&output) == Some("wav");
+    let mut staged = stage_output(&output)?;
+    if wav_output && audio_extension(input) == Some("wav") {
+        let input = input.to_owned();
+        let (file, copied) = tokio::task::spawn_blocking(move || {
+            let copied = copy_normalized_wav(&input, &staged)?;
+            Ok::<_, anyhow::Error>((staged, copied))
+        })
+        .await
+        .context("Check for already normalized WAV audio")??;
+        staged = file;
+        if copied {
+            return publish(staged, &output);
+        }
+    }
     let mut command = ffmpeg();
-    video_input(&mut command, input)?;
+    local_input(&mut command, input, AUDIO_INPUT_DEMUXERS)?;
     command.args([
         "-map",
         "0:a:0",
@@ -68,7 +97,7 @@ pub async fn extract_audio(input: &Path, output: &Path) -> Result<()> {
         "-ar",
         "16000",
     ]);
-    if output.extension().is_some_and(|ext| ext == "wav") {
+    if wav_output {
         command.args(["-c:a", "pcm_s16le", "-f", "wav"]);
     } else {
         command.args(["-c:a", "libmp3lame", "-b:a", "48k", "-f", "mp3"]);
@@ -76,6 +105,71 @@ pub async fn extract_audio(input: &Path, output: &Path) -> Result<()> {
     command.arg(&staged);
     run(command, "ffmpeg", "Extract speech audio").await?;
     publish(staged, &output)
+}
+
+fn copy_normalized_wav(input: &Path, staged: &Path) -> Result<bool> {
+    let mut source = File::open(input).context("Open the source WAV file")?;
+    let length = source.metadata()?.len();
+    if !is_normalized_wav(&mut source, length)? {
+        return Ok(false);
+    }
+    source.rewind()?;
+    let mut destination = OpenOptions::new().write(true).truncate(true).open(staged)?;
+    let copied =
+        std::io::copy(&mut source, &mut destination).context("Copy normalized WAV audio")?;
+    ensure!(
+        copied == length,
+        "The source WAV file changed while it was being copied"
+    );
+    Ok(true)
+}
+
+fn is_normalized_wav(source: &mut File, length: u64) -> std::io::Result<bool> {
+    if !(46..=u64::from(u32::MAX) + 8).contains(&length) {
+        return Ok(false);
+    }
+    let mut riff = [0; 12];
+    source.read_exact(&mut riff)?;
+    if &riff[..4] != b"RIFF" || &riff[8..] != b"WAVE" || riff_length(&riff[4..8]) + 8 != length {
+        return Ok(false);
+    }
+
+    let mut position = 12;
+    let mut found_format = false;
+    for _ in 0..32 {
+        if position + 8 > length || position > 64 * 1024 {
+            break;
+        }
+        let mut chunk = [0; 8];
+        source.seek(SeekFrom::Start(position))?;
+        source.read_exact(&mut chunk)?;
+        let size = riff_length(&chunk[4..]);
+        position += 8 + size + size % 2;
+        if position > length {
+            return Ok(false);
+        }
+        match &chunk[..4] {
+            b"fmt " if !found_format && size == 16 => {
+                let mut format = [0; 16];
+                source.read_exact(&mut format)?;
+                // PCM, mono, 16 kHz, 32 kB/s, 2 bytes per sample, 16 bits per sample.
+                if format != *b"\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00" {
+                    return Ok(false);
+                }
+                found_format = true;
+            }
+            b"data" => {
+                return Ok(found_format && size > 0 && size.is_multiple_of(2) && position == length);
+            }
+            b"LIST" | b"JUNK" => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
+fn riff_length(bytes: &[u8]) -> u64 {
+    u64::from(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
 
 pub async fn split_audio(input: &Path, dir: &Path) -> Result<Vec<(PathBuf, u64)>> {
@@ -179,7 +273,7 @@ pub async fn embed(input: &Path, srt: &Path, output: &Path) -> Result<()> {
 fn subtitle_command(input: &Path, srt: &Path) -> Result<Command> {
     let srt = absolute(srt).context("Resolve the subtitle path")?;
     let mut command = ffmpeg();
-    video_input(&mut command, input)?;
+    local_input(&mut command, input, VIDEO_DEMUXERS)?;
     command
         .args(["-protocol_whitelist", "file", "-f", "srt", "-i"])
         .arg(srt)
@@ -211,16 +305,16 @@ fn ffmpeg() -> Command {
     command
 }
 
-fn video_input(command: &mut Command, input: &Path) -> Result<()> {
+fn local_input(command: &mut Command, input: &Path, demuxers: &str) -> Result<()> {
     command
         .args([
             "-protocol_whitelist",
             "file",
             "-format_whitelist",
-            VIDEO_DEMUXERS,
+            demuxers,
             "-i",
         ])
-        .arg(absolute(input).context("Resolve the video input path")?);
+        .arg(absolute(input).context("Resolve the media input path")?);
     Ok(())
 }
 

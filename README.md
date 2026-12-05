@@ -77,6 +77,16 @@ export ASR_WHISPER_BIN=/path/to/whisper-cli
 
 Giữ ngôn ngữ gốc để xuất transcript mà không gọi dịch vụ dịch.
 
+## Không gian làm việc và vận hành
+
+- `/agent` dùng Codex CLI trong thư mục dữ liệu riêng của OpenCreator. Các phiên Agent dùng phạm vi đọc riêng theo dự án. Codex dùng `<data>/agent/codex-runtime`. Đặt `OPENCREATOR_CODEX_BIN` và `OPENCREATOR_CODEX_API_KEY` khi cần. Máy chủ MCP trong `<data>/agent/codex` có danh sách riêng.
+- `/extensions` quản lý Skill và bộ nhớ chung, theo dự án hoặc theo hội thoại. Agent nhận những Skill được chọn và những ghi chú được bật khi người dùng chọn dùng bộ nhớ. Danh sách MCP đọc từ cấu hình Codex riêng của ứng dụng.
+- `/schedules` lưu lịch lặp, lịch sử và kết quả cho quy trình media dựa trên liên kết hoặc tệp xuất có sẵn. Máy chủ phải chạy để nhận lịch.
+- `/settings` hiển thị công cụ và cấu hình nhà cung cấp. Khi phục vụ trên loopback, có thể lưu cấu hình cục bộ. Biến môi trường ưu tiên cao hơn và khóa dùng chung chỉ được gửi tới URL API chung đã cấu hình.
+- Desktop Linux dùng launcher Rust và cửa sổ ứng dụng Chromium với hồ sơ tạm. [Hướng dẫn launcher](desktop/README.md)
+
+Có thể tải lên WAV, MP3, M4A, FLAC và các định dạng âm thanh thông dụng. Ở chế độ Whisper cục bộ, WAV PCM mono 16 kHz đã chuẩn hóa đi thẳng qua quá trình nhập không suy hao. Kết xuất video và cắt clip cần nguồn có hình.
+
 ## Benchmark
 
 Dùng cùng video, nhà cung cấp, mô hình, font và cấu hình codec khi so sánh. Chọn `--render horizontal` hoặc `--render vertical` để đo riêng kết xuất. `--source-only` đo đường đi nhận dạng và xuất phụ đề gốc. Driver ghi lại thông tin stream và hash khung hình của đầu ra kết xuất.

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{fs::File, sync::Semaphore};
 use tokio_util::io::ReaderStream;
 
-use crate::{local_asr::LocalAsr, media, subtitle::Cue};
+use crate::{local_asr::LocalAsr, media, settings, subtitle::Cue};
 
 const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 const ASR_UPLOAD_LIMIT: u64 = 24_000_000;
@@ -284,14 +284,33 @@ impl Endpoint {
         default_timeout: usize,
         default_concurrency: usize,
     ) -> Result<Self> {
-        let (base, base_var) = if let Some(value) = env_string(&format!("{prefix}_BASE_URL"))? {
-            (value, format!("{prefix}_BASE_URL"))
-        } else {
-            (
-                env_string("OPENAI_BASE_URL")?.unwrap_or_else(|| OPENAI_BASE_URL.to_owned()),
-                "OPENAI_BASE_URL".to_owned(),
-            )
-        };
+        for _ in 0..4 {
+            let revision = settings::revision();
+            let result = Self::load(
+                prefix,
+                route,
+                default_model,
+                default_timeout,
+                default_concurrency,
+            );
+            if settings::revision() == revision {
+                return result;
+            }
+        }
+        anyhow::bail!("settings changed while loading the API configuration")
+    }
+
+    fn load(
+        prefix: &str,
+        route: [&str; 2],
+        default_model: &str,
+        default_timeout: usize,
+        default_concurrency: usize,
+    ) -> Result<Self> {
+        let common_base =
+            env_string("OPENAI_BASE_URL")?.unwrap_or_else(|| OPENAI_BASE_URL.to_owned());
+        let base_var = format!("{prefix}_BASE_URL");
+        let base = env_string(&base_var)?.unwrap_or_else(|| common_base.clone());
         let mut url =
             Url::parse(&base).map_err(|_| anyhow::anyhow!("{base_var} is not a valid URL"))?;
         ensure!(
@@ -310,7 +329,8 @@ impl Endpoint {
 
         let key = match env_value(&format!("{prefix}_API_KEY"))? {
             Some(key) => Some(key).filter(|key| !key.is_empty()),
-            None => env_string("OPENAI_API_KEY")?,
+            None if settings::same_base(&base, &common_base) => env_string("OPENAI_API_KEY")?,
+            None => None,
         };
         let model =
             env_string(&format!("{prefix}_MODEL"))?.unwrap_or_else(|| default_model.to_owned());
@@ -350,7 +370,7 @@ impl Endpoint {
 fn env_value(name: &str) -> Result<Option<String>> {
     match env::var(name) {
         Ok(value) => Ok(Some(value.trim().to_owned())),
-        Err(env::VarError::NotPresent) => Ok(None),
+        Err(env::VarError::NotPresent) => Ok(settings::value(name)),
         Err(env::VarError::NotUnicode(_)) => anyhow::bail!("{name} is not valid UTF-8"),
     }
 }

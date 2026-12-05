@@ -11,7 +11,7 @@ use tokio::{
     process::Command,
 };
 
-const DEMUXERS: &str = "mov,matroska,webm,avi,mpegts,mpeg,flv,ogg,mp3,wav,aac,flac";
+const DEMUXERS: &str = "mov,matroska,webm,avi,mpegts,mpeg,flv,ogg,mp3,wav,aac,flac,aiff,asf";
 const SAMPLE_RATE: u64 = 8_000;
 const SAMPLES_PER_MS: u64 = SAMPLE_RATE / 1_000;
 const MAX_BINS: usize = 1_024;

@@ -12,6 +12,7 @@ const mediaControls = (() => {
   const speechForm = find("speech-form");
   let activeProbe = null;
   let currentMode = "url";
+  let currentAudio = false;
 
   function clearFormats() {
     activeProbe?.abort();
@@ -32,17 +33,18 @@ const mediaControls = (() => {
     ].filter(Boolean).join(" · ");
   }
 
-  function sync(mode, downloadOnly) {
+  function sync(mode, downloadOnly, audioOnly) {
     currentMode = mode;
+    currentAudio = audioOnly;
     find("download-options").hidden = !downloadOnly;
     find("native-captions-row").hidden = mode !== "url";
-    find("render-layout-row").hidden = mode === "captions";
-    find("render-title-row").hidden = mode === "captions" || layout.value !== "vertical";
+    find("render-layout-row").hidden = mode === "captions" || audioOnly;
+    find("render-title-row").hidden = mode === "captions" || audioOnly || layout.value !== "vertical";
     find("dub-voice-row").hidden = !dub.checked;
-    find("clip-settings").hidden = mode === "captions";
+    find("clip-settings").hidden = mode === "captions" || audioOnly;
   }
 
-  function append(data, mode, downloadOnly) {
+  function append(data, mode, downloadOnly, audioOnly) {
     if (downloadOnly) {
       if (output.value) data.append("download_option", output.value);
       return;
@@ -53,12 +55,12 @@ const mediaControls = (() => {
       const voice = find("dub-voice").value.trim();
       if (voice) data.append("voice", voice);
     }
-    if (mode !== "captions" && find("clip-enable").checked) {
+    if (mode !== "captions" && !audioOnly && find("clip-enable").checked) {
       data.append("clips", find("clip-count").value || "3");
       data.append("min_clip_seconds", find("clip-min").value || "90");
       data.append("max_clip_seconds", find("clip-max").value || "180");
     }
-    if (mode !== "captions" && layout.value) {
+    if (mode !== "captions" && !audioOnly && layout.value) {
       data.append("render", layout.value);
       if (layout.value === "vertical" && title.value.trim()) data.append("title", title.value.trim());
     }
@@ -108,7 +110,7 @@ const mediaControls = (() => {
     }
   });
   dub.addEventListener("change", () => { find("dub-voice-row").hidden = !dub.checked; });
-  layout.addEventListener("change", () => { find("render-title-row").hidden = currentMode === "captions" || layout.value !== "vertical"; });
+  layout.addEventListener("change", () => { find("render-title-row").hidden = currentMode === "captions" || currentAudio || layout.value !== "vertical"; });
 
   find("clip-enable").addEventListener("change", (event) => {
     find("clip-options").hidden = !event.target.checked;

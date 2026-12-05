@@ -473,3 +473,8 @@ details dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
   margin: 8px 0;
 }
 .history-jobs button { text-align: start; }
+
+@media (max-width: 680px) {
+  .header-inner { min-height: 58px; height: auto; flex-wrap: wrap; padding-block: 10px; gap: 10px; }
+  .primary-nav { flex-wrap: wrap; margin-left: 0; gap: 10px 14px; }
+}

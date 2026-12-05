@@ -31,7 +31,7 @@ use crate::{
     pipeline::{self, Artifact, CaptionSource, CueTracks, Input, Request, Stage, Timings},
     provider::Provider,
     render::Layout,
-    waveform, workspace,
+    settings, waveform, workspace,
 };
 
 const VIDEO_LIMIT: usize = 1024 * 1024 * 1024;
@@ -43,11 +43,16 @@ const WORKFLOW_LIMIT: usize = VIDEO_LIMIT + pipeline::CAPTIONS_LIMIT + 64 * 1024
 #[derive(Clone)]
 struct App {
     data: PathBuf,
-    provider: Provider,
+    provider: Arc<Mutex<VersionedProvider>>,
     jobs: Arc<Mutex<HashMap<Uuid, Arc<Job>>>>,
     probes: Arc<Mutex<HashMap<String, CachedProbe>>>,
     capacity: Arc<Semaphore>,
     shutting_down: CancellationToken,
+}
+
+struct VersionedProvider {
+    revision: u64,
+    value: Provider,
 }
 
 struct CachedProbe {
@@ -95,6 +100,122 @@ impl App {
                 "all job slots are busy".into(),
             )
         })
+    }
+
+    fn provider(&self) -> anyhow::Result<Provider> {
+        let revision = settings::revision();
+        let mut provider = self.provider.lock().unwrap();
+        if provider.revision != revision {
+            *provider = VersionedProvider {
+                revision,
+                value: Provider::from_env()?,
+            };
+        }
+        Ok(provider.value.clone())
+    }
+
+    fn begin_job(&self, id: Uuid) -> Arc<Job> {
+        let job = Arc::new(Job {
+            status: Mutex::new(JobStatus {
+                id: id.to_string(),
+                stage: Stage::Queued,
+                error: None,
+                timings_ms: None,
+                artifacts: Vec::new(),
+                parent_id: None,
+            }),
+            cancel: self.shutting_down.child_token(),
+        });
+        self.jobs.lock().unwrap().insert(id, job.clone());
+        job
+    }
+
+    async fn run_scheduled(self, id: Uuid, request: Request) -> anyhow::Result<()> {
+        let working = tempfile::Builder::new()
+            .prefix("scheduled-")
+            .tempdir_in(&self.data)?;
+        let job = self.begin_job(id);
+        let permit = tokio::select! {
+            biased;
+            _ = job.cancel.cancelled() => {
+                self.finish_unsuccessful(id, &job, None).await;
+                anyhow::bail!("scheduled job was cancelled while waiting");
+            }
+            permit = self.capacity.clone().acquire_owned() => permit?,
+        };
+        self.run_job(id, job, request, working, permit).await
+    }
+
+    async fn run_job(
+        &self,
+        id: Uuid,
+        job: Arc<Job>,
+        request: Request,
+        working: tempfile::TempDir,
+        _permit: tokio::sync::OwnedSemaphorePermit,
+    ) -> anyhow::Result<()> {
+        let result = tokio::select! {
+            biased;
+            _ = job.cancel.cancelled() => None,
+            result = async {
+                let provider = request.uses_provider().then(|| self.provider()).transpose()?;
+                pipeline::run(request, provider.as_ref(), working.path(), |stage| job.stage(stage)).await
+            } => Some(result),
+        };
+        let result = match result {
+            Some(Ok(outcome)) if !job.cancel.is_cancelled() => {
+                let status = completed(id, None, outcome.artifacts, outcome.timings_ms);
+                publish_status(working.path().join("outputs"), &self.data, id, &status)
+                    .await
+                    .map(|()| status)
+            }
+            Some(Err(error)) => Err(error),
+            _ => {
+                self.finish_unsuccessful(id, &job, None).await;
+                anyhow::bail!("job was cancelled");
+            }
+        };
+
+        match result {
+            Ok(status) => {
+                *job.status.lock().unwrap() = status;
+                self.jobs.lock().unwrap().remove(&id);
+                Ok(())
+            }
+            Err(error) => {
+                self.finish_unsuccessful(id, &job, Some(format!("{error:#}")))
+                    .await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn finish_unsuccessful(&self, id: Uuid, job: &Job, error: Option<String>) {
+        let status = {
+            let mut status = job.status.lock().unwrap();
+            status.stage = if error.is_some() {
+                Stage::Failed
+            } else {
+                Stage::Cancelled
+            };
+            status.error = error;
+            status.clone()
+        };
+        let staging = tempfile::Builder::new()
+            .prefix("terminal-")
+            .tempdir_in(&self.data);
+        match staging {
+            Ok(staging) => {
+                if let Err(error) =
+                    publish_status(staging.path().to_path_buf(), &self.data, id, &status).await
+                {
+                    eprintln!("Could not save terminal job {id}: {error:#}");
+                } else {
+                    self.jobs.lock().unwrap().remove(&id);
+                }
+            }
+            Err(error) => eprintln!("Could not stage terminal job {id}: {error}"),
+        }
     }
 
     fn cached_probe(&self, url: &str) -> Option<Arc<media::DownloadProbe>> {
@@ -150,9 +271,16 @@ pub async fn serve(bind: SocketAddr, data: PathBuf, concurrency: usize) -> anyho
     fs::create_dir_all(&data)
         .await
         .context("create service data directory")?;
+    let listener = TcpListener::bind(bind).await.context("bind web server")?;
+    let actual_bind = listener.local_addr()?;
+    let data = fs::canonicalize(data).await?;
+    settings::initialize(&data)?;
     let app = App {
-        data: fs::canonicalize(data).await?,
-        provider: Provider::from_env()?,
+        data,
+        provider: Arc::new(Mutex::new(VersionedProvider {
+            revision: settings::revision(),
+            value: Provider::from_env()?,
+        })),
         jobs: Arc::new(Mutex::new(HashMap::new())),
         probes: Arc::new(Mutex::new(HashMap::new())),
         capacity: Arc::new(Semaphore::new(concurrency)),
@@ -161,6 +289,12 @@ pub async fn serve(bind: SocketAddr, data: PathBuf, concurrency: usize) -> anyho
     let shutdown = app.shutting_down.clone();
     let capacity = app.capacity.clone();
     let workspace = workspace::routes(app.data.clone())?;
+    let task_app = app.clone();
+    let run: crate::schedules::JobRunner =
+        Arc::new(move |id, request| Box::pin(task_app.clone().run_scheduled(id, request)));
+    let schedules = crate::schedules::routes(app.data.clone(), shutdown.clone(), run).await?;
+    let agent = crate::agent::routes(app.data.clone())?;
+    let extensions = crate::extensions::routes(app.data.clone(), actual_bind)?;
     let router = Router::new()
         .route(
             "/",
@@ -249,10 +383,13 @@ pub async fn serve(bind: SocketAddr, data: PathBuf, concurrency: usize) -> anyho
             axum::routing::post(speak).layer(DefaultBodyLimit::max(64 * 1024)),
         )
         .with_state(app)
-        .merge(workspace);
+        .merge(workspace)
+        .merge(schedules)
+        .merge(agent)
+        .merge(extensions)
+        .merge(settings::routes(actual_bind));
 
-    let listener = TcpListener::bind(bind).await.context("bind web server")?;
-    eprintln!("Listening on http://{}", listener.local_addr()?);
+    eprintln!("Listening on http://{actual_bind}");
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             let _ = tokio::signal::ctrl_c().await;
@@ -264,7 +401,7 @@ pub async fn serve(bind: SocketAddr, data: PathBuf, concurrency: usize) -> anyho
     Ok(())
 }
 
-fn asset(content_type: &'static str, bytes: &'static [u8]) -> Response {
+pub(crate) fn asset(content_type: &'static str, bytes: &'static [u8]) -> Response {
     (
         [
             (header::CONTENT_TYPE, content_type),
@@ -348,7 +485,8 @@ async fn submit(
             Some("video") if video.is_none() => {
                 let name = field.file_name().unwrap_or_default();
                 let extension = pipeline::video_extension(Path::new(name))
-                    .ok_or_else(|| ApiError::input("unsupported video extension"))?;
+                    .or_else(|| media::audio_extension(Path::new(name)))
+                    .ok_or_else(|| ApiError::input("unsupported video or audio extension"))?;
                 let path = working.path().join(format!("upload.{extension}"));
                 save_field(field, &path, VIDEO_LIMIT).await?;
                 video = Some(path);
@@ -404,7 +542,7 @@ async fn submit(
         (None, None) if captions.is_some() => Input::CaptionsOnly,
         _ => {
             return Err(ApiError::input(
-                "provide a video upload, a supported video link or a subtitle file",
+                "provide a video or audio upload, a supported video link or a subtitle file",
             ));
         }
     };
@@ -438,51 +576,10 @@ async fn submit(
     }
 
     let id = Uuid::new_v4();
-    let status = JobStatus {
-        id: id.to_string(),
-        stage: Stage::Queued,
-        error: None,
-        timings_ms: None,
-        artifacts: Vec::new(),
-        parent_id: None,
-    };
-    let job = Arc::new(Job {
-        status: Mutex::new(status.clone()),
-        cancel: app.shutting_down.child_token(),
-    });
-    app.jobs.lock().unwrap().insert(id, job.clone());
+    let job = app.begin_job(id);
+    let status = job.snapshot();
     tokio::spawn(async move {
-        let _permit = permit;
-        let result = tokio::select! {
-            biased;
-            _ = job.cancel.cancelled() => None,
-            result = pipeline::run(request, Some(&app.provider), working.path(), |stage| job.stage(stage)) => Some(result),
-        };
-        let result = match result {
-            Some(Ok(outcome)) if !job.cancel.is_cancelled() => {
-                let status = completed(id, None, outcome.artifacts, outcome.timings_ms);
-                Some(
-                    publish_job(working.path(), &app.data, id, &status)
-                        .await
-                        .map(|()| status),
-                )
-            }
-            Some(Err(error)) => Some(Err(error)),
-            _ => None,
-        };
-
-        match result {
-            Some(Ok(status)) => {
-                *job.status.lock().unwrap() = status;
-                app.jobs.lock().unwrap().remove(&id);
-            }
-            Some(Err(error)) => {
-                let mut status = job.status.lock().unwrap();
-                status.error = Some(format!("{error:#}"));
-                status.stage = Stage::Failed;
-            }
-            None => job.stage(Stage::Cancelled),
-        }
+        let _ = app.run_job(id, job, request, working, permit).await;
     });
 
     Ok((StatusCode::ACCEPTED, Json(status)))
@@ -611,7 +708,7 @@ async fn waveform(
     let video = status
         .artifacts
         .iter()
-        .find(|item| item.name.starts_with("video."))
+        .find(|item| item.name.starts_with("video.") || item.name.starts_with("audio."))
         .ok_or_else(ApiError::missing)?;
     let dir = app.data.join(id.to_string());
     let cache = dir.join("waveform-cache.json");
@@ -668,7 +765,7 @@ async fn save_version(
     if let Some(video) = original
         .artifacts
         .iter()
-        .find(|item| item.name.starts_with("video."))
+        .find(|item| item.name.starts_with("video.") || item.name.starts_with("audio."))
     {
         let from = app.data.join(parent.to_string()).join(&video.name);
         fs::hard_link(from, output.join(&video.name))
@@ -690,7 +787,15 @@ async fn publish_job(
     id: Uuid,
     status: &JobStatus,
 ) -> anyhow::Result<()> {
-    let output = working.join("outputs");
+    publish_status(working.join("outputs"), data, id, status).await
+}
+
+async fn publish_status(
+    output: PathBuf,
+    data: &Path,
+    id: Uuid,
+    status: &JobStatus,
+) -> anyhow::Result<()> {
     fs::write(output.join("status.json"), serde_json::to_vec(status)?)
         .await
         .context("save job status")?;
@@ -841,8 +946,12 @@ async fn artifact(
         Some("mp4" | "m4v") => "video/mp4",
         Some("mkv") => "video/x-matroska",
         Some("mp3") => "audio/mpeg",
-        Some("m4a" | "aac") => "audio/mp4",
-        Some("opus" | "ogg") => "audio/ogg",
+        Some("m4a") => "audio/mp4",
+        Some("aac") => "audio/aac",
+        Some("opus" | "ogg" | "oga") => "audio/ogg",
+        Some("weba") => "audio/webm",
+        Some("aif" | "aiff") => "audio/aiff",
+        Some("wma") => "audio/x-ms-wma",
         Some("wav") => "audio/wav",
         Some("flac") => "audio/flac",
         Some("webm") => "video/webm",

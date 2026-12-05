@@ -1,11 +1,15 @@
+mod agent;
 mod clips;
 mod dubbing;
+mod extensions;
 mod local_asr;
 mod media;
 mod pipeline;
 mod provider;
 mod render;
+mod schedules;
 mod server;
+mod settings;
 mod subtitle;
 mod waveform;
 mod workspace;
@@ -32,9 +36,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Create subtitles for a local video or a supported platform link.
+    /// Create subtitles for a local video, audio or a supported platform link.
     Run {
-        /// Local video or supported platform link. Optional with an existing subtitle file.
+        /// Local video, audio or supported platform link. Optional with an existing subtitle file.
         #[arg(long, value_name = "PATH_OR_URL")]
         input: Option<String>,
         /// Existing SRT or WebVTT, skipping speech recognition.
@@ -170,10 +174,10 @@ async fn main() -> Result<()> {
                     Input::Remote(input)
                 }
                 Some(input) => {
-                    let path = fs::canonicalize(&input).await.context("find input video")?;
+                    let path = fs::canonicalize(&input).await.context("find input media")?;
                     ensure!(
                         fs::metadata(&path).await?.is_file(),
-                        "input must be a video file"
+                        "input must be a video or audio file"
                     );
                     Input::Local {
                         path,

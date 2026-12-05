@@ -22,6 +22,10 @@
       <nav class="primary-nav" aria-label="Công cụ">
         <a href="#speech-card">Giọng đọc</a>
         <a href="/workspace">Không gian viết</a>
+        <a href="/agent">Agent</a>
+        <a href="/schedules">Lịch tác vụ</a>
+        <a href="/extensions">Skills</a>
+        <a href="/settings">Cài đặt</a>
       </nav>
     </div>
   </header>
@@ -43,7 +47,7 @@
                 <span class="play-icon" aria-hidden="true"></span> Liên kết
               </button>
               <button id="file-tab" type="button" role="tab" aria-selected="false" aria-controls="file-panel" tabindex="-1">
-                <span aria-hidden="true">↑</span> Tệp video
+                <span aria-hidden="true">↑</span> Tệp media
               </button>
               <button id="captions-tab" type="button" role="tab" aria-selected="false" aria-controls="captions-panel" tabindex="-1">
                 Phụ đề có sẵn
@@ -70,9 +74,9 @@
             </div>
             <div class="source-panel" id="file-panel" role="tabpanel" aria-labelledby="file-tab" hidden>
               <label class="drop-zone" id="drop-zone" for="video-file">
-                <input class="sr-only" id="video-file" name="video" type="file" accept="video/*,.mkv,.avi,.mov,.mp4,.webm" aria-describedby="file-limit" disabled>
+                <input class="sr-only" id="video-file" name="video" type="file" accept="video/*,audio/*,.mkv,.avi,.mov,.mp4,.webm,.weba,.wma" aria-describedby="file-limit" disabled>
                 <span class="upload-mark" aria-hidden="true">↑</span>
-                <span class="drop-label" id="file-label">Kéo video vào đây hoặc chọn tệp</span>
+                <span class="drop-label" id="file-label">Kéo video hoặc âm thanh vào đây</span>
                 <span class="hint" id="file-limit">Tối đa 1 GiB</span>
               </label>
             </div>
@@ -210,7 +214,7 @@
           </div>
           <div class="results-body">
             <p id="job-status" class="status-text" role="status" aria-live="polite" aria-atomic="true">Các tệp sẽ xuất hiện ở đây sau khi xử lý.</p>
-            <progress id="job-progress" aria-label="Tiến độ tải video lên" hidden></progress>
+            <progress id="job-progress" aria-label="Tiến độ tải media lên" hidden></progress>
             <div class="job-actions">
               <button class="button-outline" id="cancel-job" type="button" hidden>Hủy tác vụ</button>
               <button class="button-outline" id="retry-status" type="button" hidden>Kiểm tra lại</button>

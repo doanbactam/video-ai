@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f9">
+  <title>Lịch chạy · OpenCreator</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/schedules.css">
+  <script defer src="/schedules.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner schedule-header">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>OpenCreator</a>
+      <nav aria-label="Công cụ"><a href="/">Video và phụ đề</a><a href="/workspace">Soạn thảo</a><a href="/schedules" aria-current="page">Lịch chạy</a></nav>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <h1>Lịch chạy video</h1>
+      <p>Tự động tải video, tạo phụ đề hoặc dịch theo khoảng thời gian bạn chọn.</p>
+    </div>
+    <p id="notice" role="status" class="schedule-notice" hidden></p>
+    <div class="schedule-grid">
+      <section class="card schedule-composer" aria-labelledby="composer-title">
+        <h2 id="composer-title">Tạo lịch chạy</h2>
+        <form id="schedule-form">
+          <div><label for="schedule-name">Tên lịch</label><input id="schedule-name" type="text" maxlength="80" required></div>
+          <div><label for="source-type">Nguồn</label><select id="source-type"><option value="remote">Liên kết video</option><option value="artifact">Kết quả có sẵn</option></select></div>
+          <div id="url-fields"><label for="source-url">Liên kết video công khai</label><input id="source-url" type="url" maxlength="2048" placeholder="https://…" required></div>
+          <div id="artifact-fields" class="schedule-fields" hidden>
+            <div><label for="source-job">Tác vụ có sẵn</label><select id="source-job"></select></div>
+            <div><label for="source-video">Video</label><select id="source-video"></select></div>
+            <div><label for="source-captions">Tệp phụ đề</label><select id="source-captions"></select></div>
+          </div>
+          <div><label for="schedule-mode">Hành động</label><select id="schedule-mode"><option value="download">Tải video</option><option value="captions">Tạo phụ đề gốc</option><option value="translate">Tạo và dịch phụ đề</option></select></div>
+          <div id="language-fields" class="schedule-fields" hidden>
+            <div><label for="source-language">Mã ngôn ngữ gốc</label><input id="source-language" type="text" maxlength="12" placeholder="Tự phát hiện"></div>
+            <div id="target-field" hidden><label for="target-language">Dịch sang</label><input id="target-language" type="text" maxlength="80" placeholder="Vietnamese"></div>
+          </div>
+          <div class="schedule-timing">
+            <div><label for="interval">Lặp lại sau</label><input id="interval" type="number" min="1" max="525600" step="1" value="60" aria-describedby="interval-unit" required><span id="interval-unit" class="schedule-hint">Phút</span></div>
+            <div><label for="first-time" id="start-label">Lần đầu tiên</label><input id="first-time" type="datetime-local" aria-describedby="time-hint"><span id="time-hint" class="schedule-hint">Giờ thiết bị. Để trống để bắt đầu sau một chu kỳ.</span></div>
+          </div>
+          <div class="schedule-form-actions"><button id="save-schedule" type="submit" class="schedule-primary">Tạo lịch</button><button id="reset-schedule" type="button" class="button-outline" hidden>Hủy chỉnh sửa</button></div>
+        </form>
+      </section>
+      <section aria-labelledby="schedule-list-title">
+        <div class="schedule-list-heading"><h2 id="schedule-list-title">Lịch của bạn</h2><button id="refresh-schedules" class="button-outline" type="button">Làm mới</button></div>
+        <p id="empty-schedules" class="card schedule-empty" hidden>Chưa có lịch chạy nào.</p>
+        <div id="schedule-list" class="schedule-stack"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

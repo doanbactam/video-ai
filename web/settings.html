@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f9">
+  <title>OpenCreator · Cài đặt dịch vụ</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/settings.css">
+  <script src="/settings.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>OpenCreator</span>
+      </a>
+      <nav class="primary-nav" aria-label="Công cụ">
+        <a href="/">Dịch video</a>
+        <a href="/workspace">Không gian viết</a>
+      </nav>
+    </div>
+  </header>
+  <main class="settings-page">
+    <header class="intro settings-intro">
+      <div>
+        <h1>Cài đặt dịch vụ</h1>
+        <p>Xem công cụ đã cài, mô hình đang dùng và cấu hình kết nối AI.</p>
+      </div>
+      <button type="button" class="settings-secondary" id="reload">Tải lại</button>
+    </header>
+
+    <p id="settings-message" class="settings-message" role="status">Đang tải cài đặt…</p>
+    <p id="settings-readonly" class="settings-notice" hidden>Trang xem trước chỉ đọc. Mở ứng dụng trên địa chỉ localhost để chỉnh sửa.</p>
+
+    <section class="settings-section" aria-labelledby="media-title" hidden id="tools-section">
+      <h2 id="media-title">Công cụ trên máy</h2>
+      <ul id="settings-tools" class="settings-tools"></ul>
+    </section>
+
+    <form id="settings-form" class="settings-section" hidden>
+      <h2>Dịch vụ AI</h2>
+      <p class="settings-section-note">Biến môi trường ưu tiên hơn cài đặt đã lưu. Trạng thái kết nối phản ánh cấu hình hiện tại.</p>
+      <div id="settings-providers" class="settings-providers"></div>
+      <section id="settings-actions" class="settings-actions" aria-label="Lưu cài đặt" hidden>
+        <label id="settings-confirm-line" class="settings-confirm" hidden>
+          <input type="checkbox" id="settings-confirm">
+          Tôi xác nhận địa chỉ API và việc lưu khóa trong thư mục dữ liệu trên máy này.
+        </label>
+        <button class="settings-submit" type="submit" id="settings-save" disabled>Lưu thay đổi</button>
+      </section>
+    </form>
+  </main>
+</body>
+</html>

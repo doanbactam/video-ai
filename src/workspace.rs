@@ -5,6 +5,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use crate::provider::Endpoint;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
@@ -17,7 +18,6 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{fs, io::AsyncReadExt, process::Command, sync::Semaphore, time::timeout};
 use tokio_util::sync::CancellationToken;
-use url::Url;
 use uuid::Uuid;
 
 const PROMPT_LIMIT: usize = 16 * 1024;
@@ -555,43 +555,10 @@ fn validate_generate(input: &mut GenerateInput, kind: Kind) -> ApiResult<()> {
     Ok(())
 }
 
-struct Endpoint {
-    url: Url,
-    key: Option<String>,
-    model: String,
-}
-
-impl Endpoint {
-    fn load() -> Result<Self> {
-        let base = std::env::var("WRITING_BASE_URL")
-            .or_else(|_| std::env::var("OPENAI_BASE_URL"))
-            .unwrap_or_else(|_| "https://api.openai.com/v1".into());
-        let mut url = Url::parse(base.trim())
-            .map_err(|_| anyhow::anyhow!("Cấu hình WRITING_BASE_URL không hợp lệ."))?;
-        ensure!(
-            matches!(url.scheme(), "https" | "http")
-                && url.has_host()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.query().is_none()
-                && url.fragment().is_none(),
-            "Cấu hình WRITING_BASE_URL không hợp lệ."
-        );
-        url.path_segments_mut()
-            .map_err(|_| anyhow::anyhow!("Cấu hình WRITING_BASE_URL không hợp lệ."))?
-            .pop_if_empty()
-            .extend(["chat", "completions"]);
-        let key = std::env::var("WRITING_API_KEY")
-            .or_else(|_| std::env::var("OPENAI_API_KEY"))
-            .ok()
-            .filter(|key| !key.trim().is_empty());
-        ensure!(
-            url.host_str() != Some("api.openai.com") || key.is_some(),
-            "Thiết lập WRITING_API_KEY hoặc OPENAI_API_KEY để dùng dịch vụ viết."
-        );
-        let model = std::env::var("WRITING_MODEL").unwrap_or_else(|_| "gpt-4o-mini".into());
-        Ok(Self { url, key, model })
-    }
+fn writing_endpoint() -> Result<Endpoint> {
+    let endpoint = Endpoint::from_env("WRITING", ["chat", "completions"], "gpt-4o-mini", 120, 4)?;
+    endpoint.ensure_auth("WRITING_API_KEY")?;
+    Ok(endpoint)
 }
 
 #[derive(Serialize)]
@@ -684,7 +651,7 @@ async fn generate(
     let (directory, project, document) = state.document(&project, &document).await?;
     validate_generate(&mut input, document.kind)?;
     let messages = model_messages(&directory, &project, document.kind, &input).await?;
-    let endpoint = Endpoint::load().map_err(|error| ApiError::bad(error.to_string()))?;
+    let endpoint = writing_endpoint().map_err(|error| ApiError::bad(error.to_string()))?;
     let permit = state.capacity.clone().try_acquire_owned().map_err(|_| {
         ApiError(
             StatusCode::TOO_MANY_REQUESTS,
@@ -803,12 +770,9 @@ async fn stream_completion(
     messages: Vec<Message>,
     run: &Run,
 ) -> Result<()> {
-    let mut request = client.post(endpoint.url).json(&serde_json::json!({
+    let request = endpoint.request(client).json(&serde_json::json!({
         "model": endpoint.model, "messages": messages, "stream": true,
     }));
-    if let Some(key) = endpoint.key {
-        request = request.bearer_auth(key);
-    }
     let response = request
         .send()
         .await

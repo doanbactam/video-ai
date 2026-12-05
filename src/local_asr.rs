@@ -103,6 +103,7 @@ fn diagnostic(stderr: &[u8]) -> String {
 
 fn env_path(name: &str) -> Option<PathBuf> {
     env::var_os(name)
+        .or_else(|| crate::settings::value(name).map(Into::into))
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
