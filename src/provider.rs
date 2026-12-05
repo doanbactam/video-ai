@@ -379,7 +379,7 @@ pub(crate) fn env_string(name: &str) -> Result<Option<String>> {
     Ok(env_value(name)?.filter(|value| !value.is_empty()))
 }
 
-fn env_integer(name: &str, default: usize, max: usize) -> Result<usize> {
+pub(crate) fn env_integer(name: &str, default: usize, max: usize) -> Result<usize> {
     let Some(value) = env_string(name)? else {
         return Ok(default);
     };

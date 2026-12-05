@@ -135,7 +135,7 @@ const mediaControls = (() => {
           text,
           voice: find("speech-voice").value.trim() || null,
           speed: Number(find("speech-speed").value) || null,
-          instructions: find("speech-instructions").value.trim() || null,
+          instructions: find("speech-instructions").disabled ? null : (find("speech-instructions").value.trim() || null),
         }),
       });
       const value = await response.json();
@@ -154,6 +154,24 @@ const mediaControls = (() => {
       button.disabled = false;
     }
   });
+
+  fetch("/api/settings", { cache: "no-store" })
+    .then((response) => response.ok ? response.json() : null)
+    .then((settings) => {
+      if (settings?.tts_engine !== "elevenlabs") return;
+      for (const id of ["speech-voice", "dub-voice"]) {
+        const input = find(id);
+        input.removeAttribute("list");
+        input.placeholder = "Voice ID ElevenLabs";
+        input.labels[0].textContent = "Voice ID ElevenLabs";
+      }
+      const speed = find("speech-speed");
+      speed.min = "0.7";
+      speed.max = "1.2";
+      find("speech-instructions").disabled = true;
+      find("speech-instructions-row").hidden = true;
+    })
+    .catch(() => {});
 
   return { append, sync };
 })();

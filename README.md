@@ -77,15 +77,25 @@ Khi xuất lại cùng khoảng thời gian của một video, máy chủ có th
 
 ## Dịch vụ AI
 
-Các API có thể trỏ đến dịch vụ tương thích OpenAI. URL thường cần tiền tố `/v1`. Mỗi nhóm có thể ghi đè URL và khóa bằng biến `<NHÓM>_BASE_URL` và `<NHÓM>_API_KEY`. Nếu bỏ qua, ứng dụng dùng `OPENAI_BASE_URL` và `OPENAI_API_KEY`. Chế độ tải thuần, phân tích nguồn, chỉnh cue, đổi định dạng và kết xuất từ phụ đề có sẵn không cần dịch vụ AI.
+Các API tương thích OpenAI thường cần tiền tố URL `/v1`. Mỗi nhóm tương thích OpenAI có thể ghi đè URL và khóa bằng biến `<NHÓM>_BASE_URL` và `<NHÓM>_API_KEY`. Nếu bỏ qua, ứng dụng dùng `OPENAI_BASE_URL` và `OPENAI_API_KEY`. Chế độ tải thuần, phân tích nguồn, chỉnh cue, đổi định dạng và kết xuất từ phụ đề có sẵn không cần dịch vụ AI.
 
 | Nhóm | Giao diện và cấu hình chính |
 | --- | --- |
 | `ASR` | API Audio Transcriptions, mặc định `whisper-1`. Cần trả timestamp theo định dạng `verbose_json` |
 | `TRANSLATION` | Chat Completions, mặc định `gpt-4o-mini`. Dịch theo lô giữ thứ tự và timestamp |
-| `TTS` | Audio Speech, mặc định `gpt-4o-mini-tts` và giọng `marin`. Có `TTS_VOICE`, `TTS_SPEED`, `TTS_INSTRUCTIONS` |
+| `TTS` | Audio Speech mặc định dùng `gpt-4o-mini-tts` và giọng `marin`. Chọn ElevenLabs qua `TTS_ENGINE=elevenlabs` |
 | `CLIP` | Chat Completions, mặc định `gpt-4o-mini`. Chọn đoạn hoàn chỉnh dựa trên transcript |
 | `WRITING` | Chat Completions streaming, mặc định `gpt-4o-mini`. Dùng cho mẫu bài viết, bài đăng, kịch bản và trợ lý viết |
+
+ElevenLabs đọc văn bản, xuất MP3/WAV qua CLI và lồng tiếng theo mốc phụ đề. Trong ứng dụng cục bộ, mở **Cài đặt → ElevenLabs** để lưu API key và Voice ID, rồi chọn **ElevenLabs** trong mục **Giọng đọc**. Voice ID ở từng tác vụ có thể ghi đè giọng mặc định. Với CLI hoặc máy chủ dùng biến môi trường, đặt `ELEVENLABS_API_KEY` trong môi trường chạy rồi dùng:
+
+```sh
+export TTS_ENGINE=elevenlabs
+export ELEVENLABS_VOICE='voice-id'
+./target/release/opencreator tts --text 'Xin chào' --output narration.mp3
+```
+
+Mô hình mặc định `eleven_flash_v2_5` hỗ trợ tiếng Việt và có thể đổi bằng `ELEVENLABS_MODEL`. `TTS_SPEED` chấp nhận 0,7–1,2 khi dùng ElevenLabs. Mặc định lồng tiếng gửi tối đa hai yêu cầu đồng thời mỗi tác vụ, có thể chỉnh bằng `TTS_CONCURRENCY`. Tính năng **Cách đọc** dùng API tương thích OpenAI.
 
 Nhận dạng cục bộ có thể chạy Whisper.cpp mà không cần khóa AI.
 

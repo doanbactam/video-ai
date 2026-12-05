@@ -1,8 +1,11 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::{StreamExt, TryStreamExt, stream};
-use reqwest::Client;
+use reqwest::{Client, Url, header::HeaderValue};
 use serde::Serialize;
 use tokio::{
     fs::{self, File},
@@ -11,7 +14,7 @@ use tokio::{
 };
 
 use crate::{
-    provider::{Endpoint, env_string, http_client, send},
+    provider::{Endpoint, env_integer, env_string, http_client, send},
     render::Segment,
     subtitle::Cue,
 };
@@ -19,13 +22,28 @@ use crate::{
 const SAMPLE_RATE: u32 = 24_000;
 const BYTES_PER_MS: u64 = (SAMPLE_RATE as u64 / 1000) * 2;
 const MAX_AUDIO_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const ELEVENLABS_BASE: &str = "https://api.elevenlabs.io/v1";
+pub(crate) const ELEVENLABS_MODEL: &str = "eleven_flash_v2_5";
 
 struct Speech {
     client: Client,
-    endpoint: Endpoint,
-    voice: String,
+    backend: SpeechBackend,
     speed: f32,
-    instructions: Option<String>,
+}
+
+enum SpeechBackend {
+    OpenAi {
+        endpoint: Endpoint,
+        voice: String,
+        instructions: Option<String>,
+    },
+    ElevenLabs {
+        url: Url,
+        key: HeaderValue,
+        model: String,
+        timeout: Duration,
+        concurrency: usize,
+    },
 }
 
 #[derive(Serialize)]
@@ -39,20 +57,38 @@ struct SpeechRequest<'a> {
     instructions: Option<&'a str>,
 }
 
+#[derive(Serialize)]
+struct ElevenLabsRequest<'a> {
+    text: &'a str,
+    model_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    voice_settings: Option<ElevenLabsVoiceSettings>,
+}
+
+#[derive(Serialize)]
+struct ElevenLabsVoiceSettings {
+    speed: f32,
+}
+
 impl Speech {
     fn from_env(
         voice: Option<&str>,
         speed: Option<f32>,
         instructions: Option<&str>,
     ) -> Result<Self> {
-        let voice = match voice.map(str::trim).filter(|voice| !voice.is_empty()) {
-            Some(voice) => voice.to_owned(),
-            None => env_string("TTS_VOICE")?.unwrap_or_else(|| "marin".to_owned()),
-        };
-        ensure!(
-            voice.len() <= 256 && !voice.chars().any(char::is_control),
-            "invalid speech voice ID"
-        );
+        for _ in 0..4 {
+            let revision = crate::settings::revision();
+            let result = Self::load(voice, speed, instructions);
+            if crate::settings::revision() == revision {
+                return result;
+            }
+        }
+        bail!("settings changed while loading the speech provider")
+    }
+
+    fn load(voice: Option<&str>, speed: Option<f32>, instructions: Option<&str>) -> Result<Self> {
+        let voice = voice.map(str::trim).filter(|voice| !voice.is_empty());
+        let instructions = instructions.map(str::trim).filter(|text| !text.is_empty());
         let speed = match speed {
             Some(speed) => speed,
             None => env_string("TTS_SPEED")?
@@ -61,16 +97,37 @@ impl Speech {
                 .context("TTS_SPEED must be numeric")?
                 .unwrap_or(1.0),
         };
+        let backend = match env_string("TTS_ENGINE")?.as_deref() {
+            None | Some("openai") => Self::openai(voice, speed, instructions)?,
+            Some("elevenlabs") => Self::elevenlabs(voice, speed, instructions)?,
+            Some(_) => bail!("TTS_ENGINE must be openai or elevenlabs"),
+        };
+        Ok(Self {
+            client: http_client()?,
+            backend,
+            speed,
+        })
+    }
+
+    fn openai(
+        voice: Option<&str>,
+        speed: f32,
+        instructions: Option<&str>,
+    ) -> Result<SpeechBackend> {
+        let voice = match voice {
+            Some(voice) => voice.to_owned(),
+            None => env_string("TTS_VOICE")?.unwrap_or_else(|| "marin".to_owned()),
+        };
+        ensure!(
+            voice.len() <= 256 && !voice.chars().any(char::is_control),
+            "invalid speech voice ID"
+        );
         ensure!(
             (0.25..=4.0).contains(&speed),
             "speech speed must be between 0.25 and 4.0"
         );
-        let instructions = instructions
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned);
         let instructions = match instructions {
-            Some(text) => Some(text),
+            Some(text) => Some(text.to_owned()),
             None => env_string("TTS_INSTRUCTIONS")?,
         };
         ensure!(
@@ -79,13 +136,61 @@ impl Speech {
                 .is_none_or(|text| text.chars().count() <= 500),
             "speech instructions must be at most 500 characters"
         );
-        Ok(Self {
-            client: http_client()?,
+        Ok(SpeechBackend::OpenAi {
             endpoint: Endpoint::from_env("TTS", ["audio", "speech"], "gpt-4o-mini-tts", 120, 4)?,
             voice,
-            speed,
             instructions,
         })
+    }
+
+    fn elevenlabs(
+        voice: Option<&str>,
+        speed: f32,
+        instructions: Option<&str>,
+    ) -> Result<SpeechBackend> {
+        ensure!(
+            (0.7..=1.2).contains(&speed),
+            "Tốc độ ElevenLabs phải từ 0,7 đến 1,2"
+        );
+        ensure!(
+            instructions.is_none(),
+            "ElevenLabs không hỗ trợ trường Cách đọc"
+        );
+        let voice = match voice {
+            Some(voice) => voice.to_owned(),
+            None => env_string("ELEVENLABS_VOICE")?
+                .context("Nhập Voice ID hoặc cấu hình ELEVENLABS_VOICE")?,
+        };
+        ensure!(
+            voice.len() <= 256
+                && voice
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+            "Voice ID ElevenLabs không hợp lệ"
+        );
+        let mut key = HeaderValue::from_str(
+            &env_string("ELEVENLABS_API_KEY")?.context("Cần cấu hình ELEVENLABS_API_KEY")?,
+        )
+        .context("ELEVENLABS_API_KEY không hợp lệ")?;
+        key.set_sensitive(true);
+        let mut url = Url::parse(ELEVENLABS_BASE)?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("Invalid ElevenLabs API URL"))?
+            .extend(["text-to-speech", &voice]);
+        Ok(SpeechBackend::ElevenLabs {
+            url,
+            key,
+            model: env_string("ELEVENLABS_MODEL")?.unwrap_or_else(|| ELEVENLABS_MODEL.to_owned()),
+            timeout: Duration::from_secs(env_integer("TTS_TIMEOUT_SECS", 120, 3600)? as u64),
+            concurrency: env_integer("TTS_CONCURRENCY", 2, 16)?,
+        })
+    }
+
+    fn concurrency(&self) -> usize {
+        match &self.backend {
+            SpeechBackend::OpenAi { endpoint, .. } => endpoint.concurrency,
+            SpeechBackend::ElevenLabs { concurrency, .. } => *concurrency,
+        }
     }
 
     async fn synthesize(&self, text: &str, format: &str, output: &Path) -> Result<()> {
@@ -94,16 +199,62 @@ impl Speech {
             text.chars().count() <= 4096,
             "speech text must be at most 4096 characters"
         );
-        self.endpoint.ensure_auth("TTS_API_KEY")?;
-        let request = self.endpoint.request(&self.client).json(&SpeechRequest {
-            model: &self.endpoint.model,
-            input: text,
-            voice: &self.voice,
-            response_format: format,
-            speed: self.speed,
-            instructions: self.instructions.as_deref(),
-        });
-        let response = send(request, "speech synthesis provider").await?;
+        let (response, raw_pcm) = match &self.backend {
+            SpeechBackend::OpenAi {
+                endpoint,
+                voice,
+                instructions,
+            } => {
+                endpoint.ensure_auth("TTS_API_KEY")?;
+                let request = endpoint.request(&self.client).json(&SpeechRequest {
+                    model: &endpoint.model,
+                    input: text,
+                    voice,
+                    response_format: format,
+                    speed: self.speed,
+                    instructions: instructions.as_deref(),
+                });
+                (send(request, "speech synthesis provider").await?, false)
+            }
+            SpeechBackend::ElevenLabs {
+                url,
+                key,
+                model,
+                timeout,
+                ..
+            } => {
+                let raw_pcm = format == "wav";
+                let output_format = if raw_pcm {
+                    "pcm_24000"
+                } else {
+                    "mp3_44100_128"
+                };
+                let request = self
+                    .client
+                    .post(url.clone())
+                    .timeout(*timeout)
+                    .header("xi-api-key", key.clone())
+                    .query(&[("output_format", output_format)])
+                    .json(&ElevenLabsRequest {
+                        text,
+                        model_id: model,
+                        voice_settings: (self.speed != 1.0)
+                            .then_some(ElevenLabsVoiceSettings { speed: self.speed }),
+                    });
+                (send(request, "ElevenLabs").await?, raw_pcm)
+            }
+        };
+        if raw_pcm {
+            ensure!(
+                response
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok())
+                    .is_some_and(|value| value.starts_with("audio/")
+                        || value.split(';').next() == Some("application/octet-stream")),
+                "ElevenLabs returned an invalid PCM content type"
+            );
+        }
         if let Some(length) = response.content_length() {
             ensure!(
                 length <= MAX_AUDIO_RESPONSE_BYTES as u64,
@@ -114,6 +265,11 @@ impl Speech {
         let mut file = File::create_new(output)
             .await
             .context("create speech audio")?;
+        if raw_pcm {
+            file.write_all(&wav_header(0))
+                .await
+                .context("reserve WAV header")?;
+        }
         let mut chunks = response.bytes_stream();
         let mut length = 0;
         let mut header = Vec::with_capacity(12);
@@ -133,10 +289,23 @@ impl Speech {
             }
             file.write_all(&chunk).await.context("write speech audio")?;
         }
-        ensure!(
-            has_audio_header(&header, format),
-            "speech synthesis provider returned invalid {format} audio"
-        );
+        if raw_pcm {
+            ensure!(
+                length > 0 && length.is_multiple_of(2),
+                "ElevenLabs returned invalid PCM audio"
+            );
+            file.seek(SeekFrom::Start(0))
+                .await
+                .context("seek to WAV header")?;
+            file.write_all(&wav_header(length as u32))
+                .await
+                .context("write WAV header")?;
+        } else {
+            ensure!(
+                has_audio_header(&header, format),
+                "speech synthesis provider returned invalid {format} audio"
+            );
+        }
         file.flush().await.context("flush speech audio")?;
         Ok(())
     }
@@ -211,7 +380,7 @@ pub async fn dub(
         .await
         .context("create dubbing timeline")?;
 
-    let concurrency = speech.endpoint.concurrency;
+    let concurrency = speech.concurrency();
     let speech = &speech;
     let mut clips =
         stream::iter(0..cues.len())
@@ -382,6 +551,16 @@ fn has_audio_header(header: &[u8], format: &str) -> bool {
             .is_some_and(|bytes| bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0)
 }
 
+fn wav_header(data_len: u32) -> [u8; 44] {
+    let mut header =
+        *b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\x02\0\x10\0data\0\0\0\0";
+    header[4..8].copy_from_slice(&(36 + data_len).to_le_bytes());
+    header[24..28].copy_from_slice(&SAMPLE_RATE.to_le_bytes());
+    header[28..32].copy_from_slice(&(SAMPLE_RATE * 2).to_le_bytes());
+    header[40..44].copy_from_slice(&data_len.to_le_bytes());
+    header
+}
+
 fn native_wave_samples(wave: &[u8]) -> Option<&[u8]> {
     if !has_audio_header(wave, "wav") {
         return None;
@@ -479,4 +658,75 @@ async fn run_ffmpeg(mut command: Command, operation: &str) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        Json, Router,
+        extract::Query,
+        http::{HeaderMap, header},
+        routing::post,
+    };
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct AudioQuery {
+        output_format: String,
+    }
+
+    #[tokio::test]
+    async fn elevenlabs_sends_native_requests_and_wraps_pcm_for_dubbing() -> Result<()> {
+        let router = Router::new().route(
+            "/v1/text-to-speech/sampleVoice",
+            post(
+                |Query(query): Query<AudioQuery>,
+                 headers: HeaderMap,
+                 Json(body): Json<serde_json::Value>| async move {
+                    assert_eq!(headers["xi-api-key"], "mock-key");
+                    assert!(!headers.contains_key(header::AUTHORIZATION));
+                    assert_eq!(body["text"], "Xin chào");
+                    assert_eq!(body["model_id"], ELEVENLABS_MODEL);
+                    assert_eq!(body["voice_settings"]["speed"], serde_json::json!(1.125));
+                    match query.output_format.as_str() {
+                        "pcm_24000" => ([(header::CONTENT_TYPE, "audio/pcm")], vec![1, 0, 2, 0]),
+                        "mp3_44100_128" => {
+                            ([(header::CONTENT_TYPE, "audio/mpeg")], b"ID3mock".to_vec())
+                        }
+                        _ => panic!("unexpected audio format"),
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = Url::parse(&format!(
+            "http://{}/v1/text-to-speech/sampleVoice",
+            listener.local_addr()?
+        ))?;
+        let server = tokio::spawn(async move { axum::serve(listener, router).await });
+        let speech = Speech {
+            client: http_client()?,
+            backend: SpeechBackend::ElevenLabs {
+                url,
+                key: HeaderValue::from_static("mock-key"),
+                model: ELEVENLABS_MODEL.to_owned(),
+                timeout: Duration::from_secs(5),
+                concurrency: 2,
+            },
+            speed: 1.125,
+        };
+        let scratch = tempfile::tempdir()?;
+        let wav = scratch.path().join("speech.wav");
+        speech.synthesize("Xin chào", "wav", &wav).await?;
+        assert_eq!(
+            native_wave_samples(&fs::read(wav).await?),
+            Some(&[1, 0, 2, 0][..])
+        );
+        let mp3 = scratch.path().join("speech.mp3");
+        speech.synthesize("Xin chào", "mp3", &mp3).await?;
+        assert_eq!(fs::read(mp3).await?, b"ID3mock");
+        server.abort();
+        Ok(())
+    }
 }

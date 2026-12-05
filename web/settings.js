@@ -29,6 +29,7 @@ const fieldLabels = {
   address: "Địa chỉ API",
   model: "Mã mô hình",
   asr_engine: "Cách nhận dạng",
+  tts_engine: "Nhà cung cấp giọng đọc đang dùng",
   model_path: "Đường dẫn mô hình GGML",
   voice: "Mã giọng mặc định",
 };
@@ -113,13 +114,16 @@ function renderField(field) {
   const label = node("label", "", fieldLabels[field.kind]);
   label.htmlFor = id;
   const unlocked = field.source !== "environment";
-  const input = node(field.kind === "asr_engine" ? "select" : "input");
+  const input = node(["asr_engine", "tts_engine"].includes(field.kind) ? "select" : "input");
   input.id = id;
   input.disabled = !unlocked;
   if (field.kind === "asr_engine") {
     addOption(input, "", "Mặc định");
     addOption(input, "openai", "API tương thích OpenAI");
     addOption(input, "whisper-cli", "whisper.cpp cục bộ");
+  } else if (field.kind === "tts_engine") {
+    addOption(input, "openai", "API tương thích OpenAI");
+    addOption(input, "elevenlabs", "ElevenLabs");
   } else {
     input.type = field.kind === "address" ? "url" : "text";
     input.maxLength = { address: 2048, model_path: 4096 }[field.kind] || 256;
@@ -127,7 +131,8 @@ function renderField(field) {
     input.spellcheck = false;
     if (field.kind === "address") input.placeholder = "https://api.openai.com/v1";
   }
-  input.value = field.value ?? "";
+  const initialValue = field.value ?? (field.kind === "tts_engine" ? settings.tts_engine : "");
+  input.value = initialValue;
   container.append(label, input);
   if (unlocked) {
     controls.push({
@@ -135,7 +140,7 @@ function renderField(field) {
       sensitive: field.kind === "address",
       read() {
         const value = input.value.trim();
-        return value === (field.value ?? "") ? undefined : (value || null);
+        return value === initialValue ? undefined : (value || null);
       },
     });
   } else {

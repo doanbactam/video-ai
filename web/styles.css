@@ -230,7 +230,7 @@ select:disabled { color: var(--muted); }
   border-top: 1px solid #e7eaf0;
 }
 .language-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.language-row:has(#source-language[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.language-row:has(#source-language[hidden], #speech-instructions-row[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .language-row > div { min-width: 0; }
 .caption-picker { display: flex; align-items: center; gap: 10px; }
 .caption-row .hint { margin-top: 5px; }

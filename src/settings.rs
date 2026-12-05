@@ -18,6 +18,8 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::dubbing::{ELEVENLABS_BASE, ELEVENLABS_MODEL};
+
 const OPENAI_BASE: &str = "https://api.openai.com/v1";
 const MAX_FILE: u64 = 128 * 1024;
 static STORE: OnceLock<Store> = OnceLock::new();
@@ -45,7 +47,7 @@ struct Group {
     capabilities: &'static [&'static str],
 }
 
-const GROUPS: [Group; 6] = [
+const GROUPS: [Group; 7] = [
     Group {
         prefix: "OPENAI",
         label: "Kết nối mặc định",
@@ -71,6 +73,12 @@ const GROUPS: [Group; 6] = [
         capabilities: &["Đọc văn bản", "Lồng tiếng theo phụ đề"],
     },
     Group {
+        prefix: "ELEVENLABS",
+        label: "ElevenLabs",
+        model: Some(ELEVENLABS_MODEL),
+        capabilities: &["Đọc văn bản", "Lồng tiếng theo phụ đề"],
+    },
+    Group {
         prefix: "WRITING",
         label: "Không gian viết",
         model: Some("gpt-4o-mini"),
@@ -92,6 +100,7 @@ enum Kind {
     Model,
     Key,
     AsrEngine,
+    TtsEngine,
     ModelPath,
     Voice,
 }
@@ -105,6 +114,7 @@ struct FieldSpec {
 struct Description {
     editable: bool,
     revision: u64,
+    tts_engine: &'static str,
     tools: Vec<Tool>,
     providers: Vec<ProviderDescription>,
 }
@@ -433,6 +443,9 @@ impl Stored {
     }
 
     fn base(&self, prefix: &str) -> String {
+        if prefix == "ELEVENLABS" {
+            return ELEVENLABS_BASE.to_owned();
+        }
         self.direct(&format!("{prefix}_BASE_URL"))
             .filter(|value| !value.is_empty())
             .or_else(|| {
@@ -462,7 +475,9 @@ impl Stored {
                 Auth::Stored
             };
         }
-        if prefix != "OPENAI" && same_base(&self.base(prefix), &self.base("OPENAI")) {
+        if !matches!(prefix, "OPENAI" | "ELEVENLABS")
+            && same_base(&self.base(prefix), &self.base("OPENAI"))
+        {
             return self.auth("OPENAI");
         }
         Auth::None
@@ -579,7 +594,8 @@ fn description(settings: &Stored, editable: bool) -> Description {
         } else if is_local {
             TestStatus::LocalPrerequisitesMissing
         } else if address.as_ref().is_none_or(|url| {
-            url.host_str() == Some("api.openai.com") && matches!(auth, Auth::None | Auth::Disabled)
+            (prefix == "ELEVENLABS" || url.host_str() == Some("api.openai.com"))
+                && matches!(auth, Auth::None | Auth::Disabled)
         }) {
             TestStatus::MissingConfiguration
         } else {
@@ -601,6 +617,11 @@ fn description(settings: &Stored, editable: bool) -> Description {
     Description {
         editable,
         revision: settings.revision,
+        tts_engine: if settings.direct("TTS_ENGINE").as_deref() == Some("elevenlabs") {
+            "elevenlabs"
+        } else {
+            "openai"
+        },
         providers,
         tools: vec![
             Tool {
@@ -628,6 +649,19 @@ fn description(settings: &Stored, editable: bool) -> Description {
 }
 
 fn group_fields(prefix: &str) -> Vec<FieldSpec> {
+    if prefix == "ELEVENLABS" {
+        return [
+            ("ELEVENLABS_API_KEY", Kind::Key),
+            ("ELEVENLABS_MODEL", Kind::Model),
+            ("ELEVENLABS_VOICE", Kind::Voice),
+        ]
+        .into_iter()
+        .map(|(name, kind)| FieldSpec {
+            name: name.to_owned(),
+            kind,
+        })
+        .collect();
+    }
     let mut fields = vec![
         FieldSpec {
             name: format!("{prefix}_NAME"),
@@ -662,10 +696,16 @@ fn group_fields(prefix: &str) -> Vec<FieldSpec> {
                 kind: Kind::ModelPath,
             },
         ]),
-        "TTS" => fields.push(FieldSpec {
-            name: "TTS_VOICE".to_owned(),
-            kind: Kind::Voice,
-        }),
+        "TTS" => fields.extend([
+            FieldSpec {
+                name: "TTS_ENGINE".to_owned(),
+                kind: Kind::TtsEngine,
+            },
+            FieldSpec {
+                name: "TTS_VOICE".to_owned(),
+                kind: Kind::Voice,
+            },
+        ]),
         _ => {}
     }
     fields
@@ -703,6 +743,7 @@ fn validate_value(kind: Kind, raw: &str) -> Option<&str> {
                 && !value.bytes().any(|byte| byte.is_ascii_whitespace())
         }
         Kind::AsrEngine => matches!(value, "openai" | "whisper-cli"),
+        Kind::TtsEngine => matches!(value, "openai" | "elevenlabs"),
         Kind::ModelPath => !value.is_empty() && value.len() <= 4096,
         Kind::Name | Kind::Model | Kind::Voice => !value.is_empty() && value.len() <= 256,
     };
