@@ -249,6 +249,30 @@
         </div>
       </div>
       <p id="editor-error" class="message error" role="alert" hidden></p>
+      <section class="editor-export" id="editor-export" aria-labelledby="editor-export-title" hidden>
+        <h3 id="editor-export-title">Xuất video</h3>
+        <form class="editor-export-form" id="editor-export-form">
+          <label>Định dạng
+            <select id="editor-export-mode">
+              <option value="soft">MKV · Phụ đề bật/tắt</option>
+              <option value="horizontal">MP4 ngang · Phụ đề in sẵn</option>
+              <option value="vertical">MP4 dọc · Phụ đề in sẵn</option>
+            </select>
+          </label>
+          <label>Track phụ đề
+            <select id="editor-export-track">
+              <option value="translated">Bản dịch</option>
+              <option value="source">Bản gốc</option>
+            </select>
+          </label>
+          <button class="primary-button" id="editor-export-submit" type="submit">Xuất video</button>
+        </form>
+        <div class="editor-export-result">
+          <p class="hint" id="editor-export-status" role="status"></p>
+          <a class="button-outline" id="editor-export-download" download hidden>Tải video</a>
+        </div>
+        <p class="message error" id="editor-export-error" role="alert" hidden></p>
+      </section>
       <div id="editor-content" class="editor-layout" hidden>
         <aside id="editor-preview" class="editor-preview" aria-label="Xem trước phụ đề">
           <div class="editor-video-wrap">

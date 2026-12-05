@@ -180,3 +180,30 @@
   .editor-texts.is-paired { grid-template-columns: 1fr; }
   .editor-cues { max-height: 65vh; }
 }
+
+.editor-export {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #f8f9fc;
+}
+.editor-export h3 { font-size: 14px; margin: 0 0 6px; }
+.editor-export-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+.editor-export-form label {
+  flex: 1 1 135px;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+}
+.editor-export-form .primary-button { width: auto; margin: 0; padding: 8px 11px; }
+.editor-export-form .primary-button:disabled { opacity: .52; }
+.editor-export-result { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.editor-export-result:has(.hint:not(:empty)) { margin-top: 8px; }
+.editor-export-result a { display: inline-block; text-decoration: none; }

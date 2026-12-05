@@ -11,6 +11,14 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   const closeButton = get("close");
   const saveButton = get("save");
   const versions = get("version");
+  const exportPanel = get("export");
+  const exportForm = get("export-form");
+  const exportMode = get("export-mode");
+  const exportTrack = get("export-track");
+  const exportButton = get("export-submit");
+  const exportStatus = get("export-status");
+  const exportError = get("export-error");
+  const exportDownload = get("export-download");
   const list = get("cues");
   const media = get("video");
   const waveform = get("waveform");
@@ -39,6 +47,10 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     requestedSeek: null,
     waveform: null,
     waveformLoad: null,
+    exportable: false,
+    tracksLoaded: false,
+    exportSubmitting: false,
+    exportJob: null,
   };
 
   function readVersions() {
@@ -122,6 +134,11 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     current.rows = rows;
     current.saved = rows;
     current.translated = paired;
+    if (!paired) exportTrack.value = "source";
+    else if (!current.tracksLoaded || exportTrack.querySelector('option[value="translated"]').disabled) {
+      exportTrack.value = "translated";
+    }
+    current.tracksLoaded = true;
     current.history = [];
     current.redo = [];
     current.editing = null;
@@ -137,10 +154,11 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   }
 
   function refreshControls() {
-    const locked = Boolean(current.load || current.saving);
+    const locked = Boolean(current.load || current.saving || current.exportSubmitting);
     saveButton.disabled = locked || !dirty();
     versions.disabled = locked || current.projectVersions.length < 2;
-    closeButton.disabled = current.saving;
+    closeButton.disabled = current.saving || current.exportSubmitting;
+    refreshExport(locked);
     get("undo").disabled = locked || !current.history.length;
     get("redo").disabled = locked || !current.redo.length;
     content.inert = locked;
@@ -164,9 +182,13 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   function updateJob(job, files, localVideoUrl = "") {
     const editable = job.stage === "done" && files.some((item) => item.name === "source.srt");
     openButton.hidden = !editable;
+    current.exportable = editable && files.some((item) => item.name.startsWith("video."));
     if (!editable) return;
     const newProject = !current.projectVersions.includes(job.id);
-    if (newProject) writeVersions([job.id]);
+    if (newProject) {
+      writeVersions([job.id]);
+      current.tracksLoaded = false;
+    }
     current.job = job;
     const sourceVideo = files.find((item) => item.name.startsWith("video.") || item.name.startsWith("audio."));
     current.videoUrl = localVideoUrl || sourceVideo?.url || (newProject ? "" : current.videoUrl);
@@ -174,12 +196,16 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   }
 
   function allowNewJob() {
-    if (current.saving) return false;
+    if (current.saving || current.exportSubmitting) return false;
     if (dirty() && !window.confirm("Bỏ các thay đổi chưa lưu và bắt đầu tác vụ mới?")) return false;
     current.load?.abort();
     current.load = null;
     current.rows = [];
     current.saved = current.rows;
+    current.tracksLoaded = false;
+    current.exportable = false;
+    showExportError("");
+    showExport(null, "");
     current.videoUrl = "";
     current.waveformLoad?.abort();
     current.waveformLoad = null;
@@ -203,7 +229,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   }
 
   async function loadCues(id, switchVersion) {
-    if (current.saving) return;
+    if (current.saving || current.exportSubmitting) return;
     const controller = new AbortController();
     current.load?.abort();
     current.load = controller;
@@ -535,31 +561,145 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     return current.translated ? { source, translated } : { source };
   }
 
+  async function persistVersion(body) {
+    const job = await fetch(path(current.job.id, "/versions"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then(json);
+    if (job?.stage !== "done" || typeof job.id !== "string") throw new Error("Phiên bản trả về không hợp lệ.");
+    writeVersions([...current.projectVersions.filter((id) => id !== job.id), job.id]);
+    current.saved = current.rows;
+    current.savedNotice = true;
+    selectJob(job);
+    renderVersions();
+    return job.id;
+  }
+
   async function saveVersion() {
-    if (!current.job || !dirty() || current.load || current.saving) return;
+    if (!current.job || !dirty() || current.load || current.saving || current.exportSubmitting) return;
     const body = exportCues();
     if (!body) return;
     current.saving = true;
     displayError("");
     refreshControls();
     try {
-      const job = await fetch(path(current.job.id, "/versions"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      }).then(json);
-      if (job?.stage !== "done" || typeof job.id !== "string") throw new Error("Phiên bản trả về không hợp lệ.");
-      writeVersions([...current.projectVersions.filter((id) => id !== job.id), job.id]);
-      current.saved = current.rows;
-      current.savedNotice = true;
-      selectJob(job);
-      renderVersions();
+      await persistVersion(body);
     } catch (cause) {
       displayError(cause.message || "Không lưu được phiên bản.");
     } finally {
       current.saving = false;
       refreshControls();
     }
+  }
+
+  function exportPending(job) {
+    return job && !["done", "failed", "cancelled"].includes(job.stage);
+  }
+
+  function refreshExport(locked) {
+    exportPanel.hidden = !current.exportable && !current.exportJob;
+    exportForm.hidden = !current.exportable;
+    exportTrack.querySelector('option[value="translated"]').disabled = !current.translated;
+    const blocked = locked || !current.tracksLoaded || Boolean(exportPending(current.exportJob));
+    for (const control of [exportMode, exportTrack, exportButton]) control.disabled = blocked;
+    exportButton.textContent = dirty() ? "Lưu và xuất video" : "Xuất video";
+  }
+
+  function showExportError(message) {
+    exportError.textContent = message;
+    exportError.hidden = !message;
+  }
+
+  function showExport(job, message) {
+    current.exportJob = job;
+    const text = job?.versionLabel ? message + " · " + job.versionLabel : message;
+    if (exportStatus.textContent !== text) exportStatus.textContent = text;
+    const name = job?.mode === "soft" ? "subtitled.mkv" : "rendered.mp4";
+    const video = job?.stage === "done" && job.artifacts?.find((file) =>
+      file.name === name && file.url === path(job.id, "/artifacts/" + name));
+    exportDownload.hidden = !video;
+    if (video) {
+      exportDownload.href = video.url;
+      exportDownload.download = name;
+      exportDownload.textContent = name.endsWith(".mkv") ? "Tải MKV" : "Tải MP4";
+    } else {
+      exportDownload.removeAttribute("href");
+    }
+    refreshControls();
+  }
+
+  async function followExport(job) {
+    let failures = 0;
+    while (exportPending(job) && current.exportJob?.id === job.id) {
+      await new Promise((resolve) => setTimeout(resolve, failures ? 3000 : 850));
+      if (current.exportJob?.id !== job.id) return;
+      try {
+        const response = await fetch(path(job.id), { cache: "no-store" });
+        if (current.exportJob?.id !== job.id) return;
+        if (response.status === 404) throw new Error("Không tìm thấy tác vụ xuất.");
+        const latest = await json(response);
+        if (latest.id !== job.id || typeof latest.stage !== "string") throw new Error("Trạng thái xuất không hợp lệ.");
+        failures = 0;
+        showExportError("");
+        job = { ...job, ...latest };
+        const messages = {
+          queued: "Đang chờ xử lý…",
+          subtitles: "Đang chuẩn bị phụ đề…",
+          muxing: "Đang gắn phụ đề vào video…",
+          rendering: "Đang kết xuất video…",
+          done: "Video đã sẵn sàng tải xuống.",
+          failed: "Xuất video gặp lỗi.",
+          cancelled: "Đã hủy xuất video.",
+        };
+        showExport(job, messages[job.stage] || "Đang xử lý video…");
+        if (job.stage === "failed") showExportError(job.error || "Không xuất được video.");
+        if (job.stage === "done" && exportDownload.hidden) showExportError("Chưa tìm thấy tệp video đã xuất.");
+      } catch {
+        if (current.exportJob?.id !== job.id) return;
+        if (++failures >= 3) {
+          showExport({ ...job, stage: "failed" }, "Không đọc được trạng thái xuất.");
+          showExportError("Tác vụ có thể vẫn đang chạy. Mở Tác vụ gần đây để kiểm tra kết quả.");
+          return;
+        }
+        exportStatus.textContent = "Đang kết nối lại để kiểm tra tiến độ…";
+      }
+    }
+  }
+
+  async function startExport(event) {
+    event.preventDefault();
+    if (!current.job || !current.exportable || exportButton.disabled) return;
+    const hasChanges = dirty();
+    const body = hasChanges ? exportCues() : null;
+    if (hasChanges && !body) return;
+    const options = { mode: exportMode.value, track: exportTrack.value };
+    current.exportSubmitting = true;
+    showExportError("");
+    displayError("");
+    showExport(null, hasChanges ? "Đang lưu phiên bản trước khi xuất…" : "Đang gửi yêu cầu xuất…");
+    let job;
+    try {
+      const versionId = hasChanges ? await persistVersion(body) : current.job.id;
+      const queued = await fetch(path(versionId, "/exports"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(options),
+      }).then(json);
+      if (queued?.stage !== "queued" || typeof queued.id !== "string") throw new Error("Tác vụ xuất trả về không hợp lệ.");
+      const versionLabel = versions.selectedIndex === 0 && current.job.parent_id
+        ? "Phiên bản đã lưu"
+        : versions.selectedOptions[0]?.textContent;
+      job = { ...queued, mode: options.mode, versionLabel };
+      showExport(job, "Đang chờ xử lý…");
+    } catch (cause) {
+      showExport(null, "Chưa tạo được tác vụ xuất.");
+      showExportError(cause.message || "Không xuất được video.");
+    } finally {
+      current.exportSubmitting = false;
+      refreshControls();
+    }
+    if (job) await followExport(job);
   }
 
   function resetPreview() {
@@ -674,6 +814,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   openButton.addEventListener("click", openEditor);
   closeButton.addEventListener("click", () => closeEditor());
   saveButton.addEventListener("click", saveVersion);
+  exportForm.addEventListener("submit", startExport);
   versions.addEventListener("change", () => {
     if (dirty() && !window.confirm("Bỏ các thay đổi chưa lưu và mở phiên bản khác?")) {
       renderVersions();
@@ -715,7 +856,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     get("live-caption").hidden = true;
   });
   window.addEventListener("beforeunload", (event) => {
-    if (!dirty() && !current.saving) return;
+    if (!dirty() && !current.saving && !current.exportSubmitting) return;
     event.preventDefault();
     event.returnValue = "";
   });
