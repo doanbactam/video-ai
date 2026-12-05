@@ -1,0 +1,20 @@
+[package]
+name = "opencreator"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Download YouTube videos and create timestamped subtitles in a Rust pipeline"
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["multipart"] }
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "multipart", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["io", "rt"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }

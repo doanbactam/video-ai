@@ -1,0 +1,4 @@
+/target/
+/opencreator-data/
+/output/
+.env

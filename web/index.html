@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f9">
+  <title>OpenCreator · Dịch video và phụ đề</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>OpenCreator</span>
+      </a>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <h1>Dịch video và phụ đề</h1>
+      <p>Tải video từ YouTube hoặc chọn tệp có sẵn để tạo phụ đề và dịch sang ngôn ngữ bạn chọn.</p>
+    </div>
+    <div class="workspace">
+      <section class="card settings" aria-labelledby="settings-title">
+        <div class="section-head">
+          <h2 id="settings-title">Thiết lập video</h2>
+        </div>
+        <form id="job-form">
+          <fieldset id="job-fields">
+            <legend class="sr-only">Nguồn video và tùy chọn phụ đề</legend>
+            <div class="source-tabs" role="tablist" aria-label="Nguồn video">
+              <button id="url-tab" type="button" role="tab" aria-selected="true" aria-controls="url-panel">
+                <span class="play-icon" aria-hidden="true"></span> YouTube
+              </button>
+              <button id="file-tab" type="button" role="tab" aria-selected="false" aria-controls="file-panel" tabindex="-1">
+                <span aria-hidden="true">↑</span> Tệp video
+              </button>
+              <button id="captions-tab" type="button" role="tab" aria-selected="false" aria-controls="captions-panel" tabindex="-1">
+                Phụ đề có sẵn
+              </button>
+            </div>
+            <div class="source-panel" id="url-panel" role="tabpanel" aria-labelledby="url-tab">
+              <label for="input-url">Liên kết video</label>
+              <input id="input-url" name="input_url" type="url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off" spellcheck="false" required>
+              <div class="input-actions">
+                <button class="text-button" type="button" id="sample">Dùng video mẫu</button>
+              </div>
+              <label class="check-row compact">
+                <input id="download-only" name="download_only" type="checkbox" value="true">
+                Chỉ tải xuống video
+              </label>
+            </div>
+            <div class="source-panel" id="file-panel" role="tabpanel" aria-labelledby="file-tab" hidden>
+              <label class="drop-zone" id="drop-zone" for="video-file">
+                <input class="sr-only" id="video-file" name="video" type="file" accept="video/*,.mkv,.avi,.mov,.mp4,.webm" aria-describedby="file-limit" disabled>
+                <span class="upload-mark" aria-hidden="true">↑</span>
+                <span class="drop-label" id="file-label">Kéo video vào đây hoặc chọn tệp</span>
+                <span class="hint" id="file-limit">Tối đa 1 GiB</span>
+              </label>
+            </div>
+            <div class="source-panel" id="captions-panel" role="tabpanel" aria-labelledby="captions-tab" hidden>
+              <p class="hint">Dịch phụ đề có sẵn hoặc giữ ngôn ngữ gốc để chuyển đổi giữa SRT và VTT.</p>
+            </div>
+
+            <div id="subtitle-settings" class="subtitle-settings">
+              <h3>Phụ đề</h3>
+              <div class="language-row">
+                <div>
+                  <label for="target">Dịch sang</label>
+                  <select id="target" name="target">
+                    <option value="Vietnamese" selected>Tiếng Việt</option>
+                    <option value="English">Tiếng Anh</option>
+                    <option value="Chinese">Tiếng Trung</option>
+                    <option value="Japanese">Tiếng Nhật</option>
+                    <option value="Korean">Tiếng Hàn</option>
+                    <option value="Spanish">Tiếng Tây Ban Nha</option>
+                    <option value="French">Tiếng Pháp</option>
+                    <option value="German">Tiếng Đức</option>
+                    <option value="Portuguese">Tiếng Bồ Đào Nha</option>
+                    <option value="Indonesian">Tiếng Indonesia</option>
+                    <option value="Thai">Tiếng Thái</option>
+                    <option value="custom">Ngôn ngữ khác…</option>
+                    <option value="">Giữ ngôn ngữ gốc</option>
+                  </select>
+                  <input id="target-custom" type="text" maxlength="64" placeholder="Ví dụ Tiếng Ý" aria-label="Tên ngôn ngữ bản dịch" hidden disabled>
+                </div>
+                <div id="source-language">
+                  <label for="source">Ngôn ngữ gốc</label>
+                  <select id="source" name="source" aria-describedby="source-hint">
+                    <option value="" selected>Tự nhận diện</option>
+                    <option value="vi">Tiếng Việt</option>
+                    <option value="en">Tiếng Anh</option>
+                    <option value="zh">Tiếng Trung</option>
+                    <option value="ja">Tiếng Nhật</option>
+                    <option value="ko">Tiếng Hàn</option>
+                    <option value="es">Tiếng Tây Ban Nha</option>
+                    <option value="fr">Tiếng Pháp</option>
+                    <option value="de">Tiếng Đức</option>
+                    <option value="pt">Tiếng Bồ Đào Nha</option>
+                    <option value="id">Tiếng Indonesia</option>
+                    <option value="th">Tiếng Thái</option>
+                    <option value="custom">Ngôn ngữ khác…</option>
+                  </select>
+                  <input id="source-custom" type="text" maxlength="2" pattern="[A-Za-z]{2}" placeholder="Ví dụ it" aria-label="Mã ngôn ngữ gốc gồm hai chữ cái" autocomplete="off" hidden disabled>
+                </div>
+              </div>
+              <p class="hint" id="source-hint" hidden>Dùng thời gian và nội dung từ tệp phụ đề đã chọn.</p>
+              <div class="caption-row">
+                <label for="captions">Tệp phụ đề <span id="optional-caption" class="optional">Tùy chọn</span></label>
+                <div class="caption-picker">
+                  <label class="file-pick" for="captions">
+                    <input class="sr-only" id="captions" name="captions" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" aria-describedby="caption-hint">
+                    <span id="caption-choice">Chọn tệp SRT hoặc VTT</span>
+                  </label>
+                  <button class="text-button clear-button" id="clear-caption" type="button" hidden>Bỏ tệp</button>
+                </div>
+                <p class="hint" id="caption-hint">Tối đa 2 MiB. Dùng tệp này để bỏ qua bước nhận diện lời nói.</p>
+              </div>
+              <label id="embed-row" class="check-row">
+                <input id="embed" name="embed" type="checkbox" value="true" aria-describedby="embed-hint">
+                <span>Gắn phụ đề vào video <span class="hint" id="embed-hint">Xuất MKV với phụ đề có thể bật hoặc tắt.</span></span>
+              </label>
+            </div>
+            <button class="primary-button" id="submit-job" type="submit"><span id="submit-text">Tạo phụ đề</span> <span aria-hidden="true">→</span></button>
+          </fieldset>
+          <p class="message error" id="form-error" role="alert" hidden></p>
+        </form>
+      </section>
+
+      <div class="workbench">
+        <section id="preview-card" class="card preview" aria-labelledby="preview-title">
+          <div class="section-head">
+            <h2 id="preview-title">Xem trước</h2>
+            <span class="preview-name" id="preview-name"></span>
+          </div>
+          <div class="preview-screen">
+            <div class="preview-empty" id="preview-empty">
+              <div class="preview-mark" aria-hidden="true"><span class="play-icon"></span></div>
+              <p id="preview-message">Video YouTube sẽ được tải khi bắt đầu xử lý.</p>
+            </div>
+            <video id="preview-video" controls preload="metadata" playsinline aria-label="Xem trước video" hidden></video>
+          </div>
+          <p id="preview-caption" class="hint preview-caption" hidden></p>
+        </section>
+
+        <section class="card results" aria-labelledby="results-title">
+          <div class="section-head results-head">
+            <h2 id="results-title">Tiến độ và tệp xuất</h2>
+            <span class="status-badge" id="status-badge" data-tone="idle"><span class="status-dot" aria-hidden="true"></span><span id="status-label">Sẵn sàng</span></span>
+          </div>
+          <div class="results-body">
+            <p id="job-status" class="status-text" role="status" aria-live="polite" aria-atomic="true">Các tệp sẽ xuất hiện ở đây sau khi xử lý.</p>
+            <progress id="job-progress" aria-label="Tiến độ tải video lên" hidden></progress>
+            <div class="job-actions">
+              <button class="button-outline" id="cancel-job" type="button" hidden>Hủy tác vụ</button>
+              <button class="button-outline" id="retry-status" type="button" hidden>Kiểm tra lại</button>
+            </div>
+            <p class="message error" id="job-error" role="alert" hidden></p>
+            <ul class="artifacts" id="artifacts" aria-label="Tệp có thể tải xuống" hidden></ul>
+            <details id="timings" hidden>
+              <summary>Thời gian xử lý</summary>
+              <dl id="timing-values"></dl>
+            </details>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
