@@ -56,9 +56,9 @@ Bộ tải hỗ trợ liên kết đơn từ YouTube, Bilibili, X, TikTok, Insta
 
 ### Xuất riêng đoạn và giữ âm thanh nền
 
-Trong trình biên tập, dùng **Chọn đoạn để xuất** ở một câu phụ đề để kết xuất khoảng thời gian của câu đó thành MP4 ngang hoặc dọc. Bản xuất sẽ lưu các thay đổi trước khi dùng chúng, đưa timecode phụ đề về mốc tương đối của đoạn và đọc hình/tiếng ở khoảng thời gian đã chọn. Có thể chọn **Lồng tiếng · Giữ nền** tại bước xuất hoặc **Giữ nhạc nền và hiệu ứng** tại bước thiết lập lồng tiếng.
+Trong trình biên tập, dùng **Chọn đoạn để xuất** ở một câu phụ đề để kết xuất khoảng thời gian của câu đó thành MP4 ngang hoặc dọc. Bản xuất dùng mốc của câu sau khi chỉnh sửa, giới hạn đoạn theo thời lượng video và đưa timecode phụ đề về đầu đoạn. Chọn **Chỉ giọng lồng tiếng** hoặc **Lồng tiếng · Giữ nền** khi xuất.
 
-Bước giữ nền cần `demucs` và mô hình `htdemucs`, cùng dịch vụ TTS đã cấu hình. Cài Demucs trong môi trường Python có PyTorch/TorchAudio tương thích và thêm binary vào `PATH`. Lượt đầu có thể tải mô hình. Có thể cấu hình worker khác qua `OPENCREATOR_BACKGROUND_SEPARATOR`, một executable nhận hai đối số đường dẫn WAV nguồn và WAV phần nền. Với lựa chọn này, kết quả có `dubbed-mix.m4a` gồm phần nền và giọng lồng tiếng. MKV hoặc MP4 xuất từ tác vụ dùng bản trộn. Chất lượng tách lời thoại thay đổi theo độ chồng lấp của tiếng nói, tiếng hát và các âm thanh khác.
+Bước giữ nền cần `demucs` và mô hình `htdemucs`, cùng dịch vụ TTS đã cấu hình. Cài Demucs trong môi trường Python có PyTorch/TorchAudio tương thích và thêm binary vào `PATH`. Lượt đầu có thể tải mô hình. Có thể cấu hình worker khác qua `OPENCREATOR_BACKGROUND_SEPARATOR`, một executable nhận hai đối số đường dẫn WAV nguồn và WAV phần nền. WAV phần nền phải khớp thời lượng WAV nguồn. MKV và MP4 dùng giọng lồng tiếng đã chọn. Khi có âm thanh nguồn và chọn giữ nền, bản xuất dùng `dubbed-mix.m4a` chứa giọng lồng tiếng và phần nền. Video không có track âm thanh dùng trực tiếp giọng lồng tiếng. Chất lượng tách lời thoại thay đổi theo độ chồng lấp của tiếng nói, tiếng hát và các âm thanh khác.
 
 ```sh
 ./target/release/opencreator run --input video.mp4 --captions tieng-viet.srt \
@@ -132,7 +132,7 @@ Trong phiên Codex có kết nối MCP, có thể yêu cầu: “Dịch `video.m
 | `get_job` | Xem tiến độ, lỗi và liên kết tải kết quả. |
 | `get_cues` | Đọc từng trang phụ đề gốc và dịch cùng mốc thời gian. |
 | `save_revision` | Sửa văn bản theo chỉ số cue và tạo phiên bản mới, giữ mốc thời gian. |
-| `export_video` | Xuất MKV có track phụ đề hoặc MP4 có phụ đề in sẵn. Có thể truyền `segment` với `start_ms` và `end_ms` cho MP4, cùng `keep_background` để lồng tiếng với âm thanh nền. |
+| `export_video` | Xuất MKV có track phụ đề hoặc MP4 có phụ đề in sẵn. Truyền `segment` với `start_ms` và `end_ms` để xuất đoạn MP4. Dùng `dub` để chỉ lồng tiếng hoặc `keep_background` để lồng tiếng và giữ âm thanh nền. |
 
 Kết nối này dành cho client MCP chạy được tiến trình cục bộ, ví dụ Codex CLI. ChatGPT Web cần một lớp MCP từ xa có xác thực và cấu hình kết nối riêng. Kiểm thử tích hợp dùng Python MCP SDK, FFmpeg thật và dịch vụ dịch mô phỏng cục bộ.
 

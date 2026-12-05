@@ -346,6 +346,12 @@ pub async fn run(
     };
 
     if !request.download_only {
+        if let Some(segment) = request.segment {
+            let path = video
+                .as_deref()
+                .context("segment export requires a video")?;
+            request.segment = Some(segment.within_video(render::video_duration(path).await?)?);
+        }
         let source = match request.captions {
             Some(path) => read_captions(&path).await?,
             None => {
@@ -368,15 +374,15 @@ pub async fn run(
                 cues
             }
         };
-        let source = if let Some(segment) = request.segment {
-            let cues = segment.rebase(source);
+        let (source, segment_source) = if let Some(segment) = request.segment {
+            let cues = segment.rebase(&source);
             ensure!(
                 !cues.is_empty(),
                 "the selected segment contains no subtitles"
             );
-            cues
+            (cues, request.dub.then_some(source))
         } else {
-            source
+            (source, None)
         };
         let translated = if let Some(target) = request.target {
             notify(Stage::Translating);
@@ -409,7 +415,7 @@ pub async fn run(
             )
             .await?;
             timings.separating = Some(elapsed(stage_start));
-            Some(path)
+            path
         } else {
             None
         };
@@ -418,7 +424,14 @@ pub async fn run(
             notify(Stage::Dubbing);
             let stage_start = Instant::now();
             let path = output.join("dubbed.mp3");
-            dubbing::dub(preferred, request.voice.as_deref(), &path, working).await?;
+            dubbing::dub(
+                segment_source.as_deref().unwrap_or(preferred),
+                request.voice.as_deref(),
+                &path,
+                working,
+                request.segment,
+            )
+            .await?;
             artifacts.push(artifact("dubbed.mp3"));
             timings.dubbing = Some(elapsed(stage_start));
             if let Some(background) = background {
@@ -448,11 +461,7 @@ pub async fn run(
                 video.as_deref().context("embedding requires a video")?,
                 &output.join(srt),
                 &output.join("subtitled.mkv"),
-                if request.keep_background {
-                    audio.as_deref()
-                } else {
-                    None
-                },
+                audio.as_deref(),
             )
             .await?;
             artifacts.push(artifact("subtitled.mkv"));

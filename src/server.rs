@@ -818,6 +818,8 @@ struct ExportInput {
     title: Option<String>,
     segment: Option<crate::render::Segment>,
     #[serde(default)]
+    dub: bool,
+    #[serde(default)]
     keep_background: bool,
 }
 
@@ -859,7 +861,7 @@ async fn export_video(
     request.captions = Some(directory.join(track));
     request.title = input.title;
     request.segment = input.segment;
-    request.dub = input.keep_background;
+    request.dub = input.dub || input.keep_background;
     request.keep_background = input.keep_background;
     match input.mode {
         ExportMode::Soft => request.embed = true,

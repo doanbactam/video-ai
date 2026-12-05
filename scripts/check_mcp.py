@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -13,15 +14,24 @@ import subprocess
 import tempfile
 from threading import Thread
 from urllib.request import urlopen
+import wave
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
-class TranslationHandler(BaseHTTPRequestHandler):
+class ModelHandler(BaseHTTPRequestHandler):
     def do_POST(self):
-        assert self.path == "/v1/chat/completions"
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/v1/audio/speech":
+            assert request["response_format"] == "wav"
+            audio = BytesIO()
+            with wave.open(audio, "wb") as wav:
+                wav.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+                wav.writeframes(b"\x00\x00" * 12000)
+            self.respond(audio.getvalue(), "audio/wav")
+            return
+        assert self.path == "/v1/chat/completions"
         prompt = json.loads(request["messages"][-1]["content"])
         assert prompt["target_language"] == "vi"
         cues = [
@@ -31,8 +41,11 @@ class TranslationHandler(BaseHTTPRequestHandler):
         response = json.dumps({"choices": [{"message": {"content": json.dumps({
             "translations": cues,
         })}, "finish_reason": "stop"}]}).encode()
+        self.respond(response, "application/json")
+
+    def respond(self, response, content_type):
         self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(response)))
         self.end_headers()
         self.wfile.write(response)
@@ -43,10 +56,11 @@ class TranslationHandler(BaseHTTPRequestHandler):
 
 @contextmanager
 def service(binary, data):
-    with ThreadingHTTPServer(("127.0.0.1", 0), TranslationHandler) as model:
+    with ThreadingHTTPServer(("127.0.0.1", 0), ModelHandler) as model:
         Thread(target=model.serve_forever, daemon=True).start()
-        env = dict(os.environ, TRANSLATION_BASE_URL=f"http://127.0.0.1:{model.server_port}/v1",
-                   TRANSLATION_API_KEY="", ASR_ENGINE="openai")
+        url = f"http://127.0.0.1:{model.server_port}/v1"
+        env = dict(os.environ, TRANSLATION_BASE_URL=url, TTS_BASE_URL=url,
+                   TRANSLATION_API_KEY="", TTS_API_KEY="", ASR_ENGINE="openai")
         env["NO_PROXY"] = ",".join(filter(None, [env.get("NO_PROXY"), "127.0.0.1"]))
         env["no_proxy"] = env["NO_PROXY"]
         with subprocess.Popen(
@@ -132,6 +146,27 @@ async def exercise(binary, work, address):
             assert "Xin chào." in srt and "00:00:00,100" in srt
             subprocess.run(["ffprobe", "-v", "error", work / "rendered.mp4"], check=True)
 
+            for audio in ({"dub": True}, {"keep_background": True}):
+                queued = await call("export_video", {"job_id": revision["id"], "mode": "soft", **audio})
+                export = await wait(queued["id"])
+                artifacts = {item["name"]: item for item in export["artifacts"]}
+                assert "dubbed.mp3" in artifacts and "dubbed-mix.m4a" not in artifacts
+                with urlopen(artifacts["subtitled.mkv"]["download_url"], timeout=6) as response:
+                    (work / "dubbed.mkv").write_bytes(response.read())
+                codec = subprocess.check_output([
+                    "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                    "stream=codec_name", "-of", "default=nw=1:nk=1", work / "dubbed.mkv",
+                ]).decode().strip()
+                assert codec == "mp3", codec
+
+            queued = await call("export_video", {
+                "job_id": revision["id"], "mode": "horizontal",
+                "segment": {"start_ms": 1500, "end_ms": 2500},
+            })
+            export = await wait(queued["id"])
+            exported_cue = (await call("get_cues", {"job_id": export["id"]}))["cues"][0]["source"]
+            assert exported_cue["start_ms"] == 0 and exported_cue["end_ms"] == 500, exported_cue
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -144,7 +179,7 @@ def main():
         uploads.mkdir()
         (uploads / "source.srt").write_text(
             "1\n00:00:00,100 --> 00:00:00,900\n你好。\n\n"
-            "2\n00:00:01,000 --> 00:00:01,800\n再见。\n", encoding="utf-8",
+            "2\n00:00:01,000 --> 00:00:02,800\n再见。\n", encoding="utf-8",
         )
         outside = root / "outside.srt"
         outside.write_text("outside upload scope", encoding="utf-8")
@@ -155,7 +190,7 @@ def main():
         ], check=True)
         with service(binary, root / "data") as address:
             asyncio.run(asyncio.wait_for(exercise(binary, uploads, address), timeout=45))
-    print("MCP initialize, tools, upload scope, translate, paginate, edit, soft and burned exports passed.")
+    print("MCP upload, translation, revision, soft and burned exports, dubbing and segment bounds passed.")
 
 
 if __name__ == "__main__":

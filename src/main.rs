@@ -295,7 +295,7 @@ async fn main() -> Result<()> {
             if let Some(captions) = captions {
                 let working = tempfile::tempdir_in(parent)?;
                 let cues = pipeline::read_captions(&captions).await?;
-                dubbing::dub(&cues, voice.as_deref(), &output, working.path()).await
+                dubbing::dub(&cues, voice.as_deref(), &output, working.path(), None).await
             } else {
                 dubbing::speak(
                     text.as_deref().context("provide text or captions")?,

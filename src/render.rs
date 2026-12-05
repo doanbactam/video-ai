@@ -59,19 +59,32 @@ impl Segment {
         Ok(())
     }
 
-    pub fn rebase(self, cues: Vec<Cue>) -> Vec<Cue> {
-        cues.into_iter()
-            .filter_map(|mut cue| {
-                let start = cue.start_ms.max(self.start_ms);
-                let end = cue.end_ms.min(self.end_ms);
-                if end <= start {
-                    return None;
-                }
-                cue.start_ms = start - self.start_ms;
-                cue.end_ms = end - self.start_ms;
-                Some(cue)
+    pub fn overlap(self, cue: &Cue) -> Option<(u64, u64)> {
+        let start = cue.start_ms.max(self.start_ms);
+        let end = cue.end_ms.min(self.end_ms);
+        (start < end).then_some((start, end))
+    }
+
+    pub fn rebase(self, cues: &[Cue]) -> Vec<Cue> {
+        cues.iter()
+            .filter_map(|cue| {
+                let (start, end) = self.overlap(cue)?;
+                Some(Cue {
+                    start_ms: start - self.start_ms,
+                    end_ms: end - self.start_ms,
+                    text: cue.text.clone(),
+                })
             })
             .collect()
+    }
+
+    pub fn within_video(mut self, duration_ms: u64) -> Result<Self> {
+        ensure!(
+            self.start_ms < duration_ms,
+            "the selected segment starts at or after the end of the video"
+        );
+        self.end_ms = self.end_ms.min(duration_ms);
+        Ok(self)
     }
 }
 
@@ -218,7 +231,7 @@ pub async fn render(
             .arg(absolute(audio)?)
             .args(["-map", "0:v:0", "-map", "1:a:0", "-af", "apad", "-shortest"]);
     } else {
-        command.args(["-map", "0:v:0", "-map", "0:a:0?"]);
+        command.args(["-map", "0:v:0", "-map", "0:a?"]);
     }
     if let Some(segment) = options.segment {
         command.args(["-t", &seconds(segment.end_ms - segment.start_ms)]);
@@ -259,6 +272,57 @@ pub async fn render(
     Ok(())
 }
 
+pub async fn video_duration(input: &Path) -> Result<u64> {
+    #[derive(Deserialize)]
+    struct Probe {
+        streams: Vec<Timing>,
+        format: Timing,
+    }
+    #[derive(Deserialize)]
+    struct Timing {
+        start_time: Option<String>,
+        duration: Option<String>,
+        #[serde(default)]
+        tags: Tags,
+    }
+    #[derive(Default, Deserialize)]
+    struct Tags {
+        #[serde(rename = "DURATION", alias = "duration")]
+        duration: Option<String>,
+    }
+    fn seconds(value: Option<&str>) -> Option<f64> {
+        value?.parse::<f64>().ok().filter(|value| value.is_finite())
+    }
+    let probe: Probe = serde_json::from_slice(
+        &probe_video(
+            input,
+            "stream=start_time,duration:stream_tags=DURATION:format=start_time,duration",
+        )
+        .await?,
+    )?;
+    let stream = probe.streams.first().context("input has no video stream")?;
+    let origin = seconds(probe.format.start_time.as_deref()).unwrap_or_default();
+    let stream_end = seconds(stream.duration.as_deref())
+        .filter(|duration| *duration > 0.0)
+        .map(|duration| {
+            duration + seconds(stream.start_time.as_deref()).unwrap_or(origin) - origin
+        });
+    let tagged_end = stream.tags.duration.as_deref().and_then(|time| {
+        let (hours, rest) = time.split_once(':')?;
+        let (minutes, rest) = rest.split_once(':')?;
+        Some(
+            seconds(Some(hours))? * 3600.0 + seconds(Some(minutes))? * 60.0 + seconds(Some(rest))?
+                - origin,
+        )
+    });
+    stream_end
+        .or(tagged_end)
+        .or_else(|| seconds(probe.format.duration.as_deref()))
+        .map(|duration| (duration * 1000.0).round() as u64)
+        .filter(|&duration| duration > 0)
+        .context("cannot determine video duration")
+}
+
 async fn video_is_portrait(input: &Path) -> Result<bool> {
     #[derive(Deserialize)]
     struct Probe {
@@ -269,7 +333,12 @@ async fn video_is_portrait(input: &Path) -> Result<bool> {
         width: u32,
         height: u32,
     }
+    let probe: Probe = serde_json::from_slice(&probe_video(input, "stream=width,height").await?)?;
+    let stream = probe.streams.first().context("input has no video stream")?;
+    Ok(stream.height > stream.width)
+}
 
+async fn probe_video(input: &Path, entries: &str) -> Result<Vec<u8>> {
     let mut command = Command::new("ffprobe");
     command
         .args([
@@ -282,15 +351,12 @@ async fn video_is_portrait(input: &Path) -> Result<bool> {
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=width,height",
+            entries,
             "-of",
             "json",
         ])
-        .arg(input);
-    let probe: Probe =
-        serde_json::from_slice(&check(command, "read video dimensions with ffprobe").await?)?;
-    let stream = probe.streams.first().context("input has no video stream")?;
-    Ok(stream.height > stream.width)
+        .arg(absolute(input)?);
+    check(command, "read video stream with ffprobe").await
 }
 
 async fn check(mut command: Command, operation: &str) -> Result<Vec<u8>> {
@@ -323,7 +389,7 @@ mod tests {
             end_ms,
             text: text.into(),
         };
-        let result = segment.rebase(vec![
+        let result = segment.rebase(&[
             cue(100, 1_000, "before"),
             cue(500, 1_500, "left"),
             cue(2_000, 5_000, "right"),

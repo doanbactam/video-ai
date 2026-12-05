@@ -12,6 +12,7 @@ use tokio::{
 
 use crate::{
     provider::{Endpoint, env_string, http_client, send},
+    render::Segment,
     subtitle::Cue,
 };
 
@@ -160,7 +161,13 @@ pub async fn speak(
     publish_audio(staged_path, output)
 }
 
-pub async fn dub(cues: &[Cue], voice: Option<&str>, output: &Path, working: &Path) -> Result<()> {
+pub async fn dub(
+    cues: &[Cue],
+    voice: Option<&str>,
+    output: &Path,
+    working: &Path,
+    segment: Option<Segment>,
+) -> Result<()> {
     ensure!(
         output
             .extension()
@@ -177,9 +184,16 @@ pub async fn dub(cues: &[Cue], voice: Option<&str>, output: &Path, working: &Pat
         );
         end_ms = end_ms.max(cue.end_ms);
     }
-    let track_bytes = end_ms
+    let end_ms = segment.map_or(end_ms, |segment| end_ms.max(segment.end_ms));
+    end_ms
         .checked_mul(BYTES_PER_MS)
         .context("dubbing timeline is too long")?;
+    let range = segment.unwrap_or(Segment {
+        start_ms: 0,
+        end_ms,
+    });
+    range.validate()?;
+    let track_bytes = (range.end_ms - range.start_ms) * BYTES_PER_MS;
 
     let staging = output_directory(output)?;
     let speech = Speech::from_env(voice, None, None)?;
@@ -199,25 +213,33 @@ pub async fn dub(cues: &[Cue], voice: Option<&str>, output: &Path, working: &Pat
 
     let concurrency = speech.endpoint.concurrency;
     let speech = &speech;
-    let mut clips = stream::iter(0..cues.len())
-        .map(|index| async move {
-            let cue = &cues[index];
-            let text = cue.text.trim();
-            if !has_spoken_text(text) {
-                return Ok::<_, anyhow::Error>(None);
-            }
-            let clip = render_cue(speech, index, cue, text, clip_dir)
-                .await
-                .with_context(|| format!("dubbing cue {} failed", index + 1))?;
-            Ok(Some((cue.start_ms * BYTES_PER_MS, clip)))
-        })
-        .buffered(concurrency);
+    let mut clips =
+        stream::iter(0..cues.len())
+            .map(|index| async move {
+                let cue = &cues[index];
+                let text = cue.text.trim();
+                let Some((start, end)) = range.overlap(cue) else {
+                    return Ok::<_, anyhow::Error>(None);
+                };
+                if !has_spoken_text(text) {
+                    return Ok::<_, anyhow::Error>(None);
+                }
+                let clip = render_cue(speech, index, cue, text, clip_dir)
+                    .await
+                    .with_context(|| format!("dubbing cue {} failed", index + 1))?;
+                let first = ((start - cue.start_ms) * BYTES_PER_MS).min(clip.len() as u64) as usize;
+                let last = ((end - cue.start_ms) * BYTES_PER_MS).min(clip.len() as u64) as usize;
+                Ok((first < last)
+                    .then(|| ((start - range.start_ms) * BYTES_PER_MS, clip, first..last)))
+            })
+            .buffered(concurrency);
 
     let mut written_until = 0;
     while let Some(clip) = clips.try_next().await? {
-        if let Some((start, mut pcm)) = clip {
-            mix_clip(&mut timeline, start, written_until, &mut pcm).await?;
-            written_until = written_until.max(start + pcm.len() as u64);
+        if let Some((start, mut pcm, region)) = clip {
+            let samples = &mut pcm[region];
+            mix_clip(&mut timeline, start, written_until, samples).await?;
+            written_until = written_until.max(start + samples.len() as u64);
         }
     }
 

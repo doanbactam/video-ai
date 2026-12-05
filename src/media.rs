@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf, absolute};
 use std::process::Output;
 
 use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
 use tempfile::{Builder, TempPath};
 use tokio::process::Command;
 use url::Url;
@@ -238,7 +239,10 @@ pub async fn separate_background(
     input: &Path,
     work: &Path,
     segment: Option<Segment>,
-) -> Result<PathBuf> {
+) -> Result<Option<PathBuf>> {
+    if audio_stream(input, AUDIO_INPUT_DEMUXERS).await?.is_none() {
+        return Ok(None);
+    }
     let work = absolute(work)?.join("separation");
     tokio::fs::create_dir(&work).await?;
     let source = work.join("source.wav");
@@ -265,6 +269,10 @@ pub async fn separate_background(
         ])
         .arg(&source);
     run(extract, "ffmpeg", "Prepare audio for vocal separation").await?;
+    let Some(source_duration) = wave_duration(&source).await? else {
+        // The video can continue after the original audio stream ends.
+        return Ok(None);
+    };
 
     let background = if let Some(worker) = std::env::var_os("OPENCREATOR_BACKGROUND_SEPARATOR") {
         let path = work.join("background.wav");
@@ -308,7 +316,48 @@ pub async fn separate_background(
         metadata.is_file() && metadata.len() > 44,
         "empty background stem"
     );
-    Ok(background)
+    let duration = wave_duration(&background)
+        .await?
+        .context("background separator produced no playable WAV audio")?;
+    ensure!(
+        (duration - source_duration).abs() <= 0.001,
+        "background separator returned {duration:.3}s of audio for a {source_duration:.3}s source"
+    );
+    Ok(Some(background))
+}
+
+#[derive(Deserialize)]
+struct AudioStream {
+    duration: Option<String>,
+}
+
+async fn audio_stream(input: &Path, demuxers: &str) -> Result<Option<AudioStream>> {
+    #[derive(Deserialize)]
+    struct Probe {
+        streams: Vec<AudioStream>,
+    }
+    let mut command = Command::new("ffprobe");
+    command.args([
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=duration",
+        "-of",
+        "json",
+    ]);
+    local_input(&mut command, input, demuxers)?;
+    let output = run(command, "ffprobe", "Read the audio stream").await?;
+    let probe: Probe = serde_json::from_slice(&output.stdout)?;
+    Ok(probe.streams.into_iter().next())
+}
+
+async fn wave_duration(path: &Path) -> Result<Option<f64>> {
+    Ok(audio_stream(path, "wav")
+        .await?
+        .and_then(|stream| stream.duration?.parse::<f64>().ok())
+        .filter(|duration| duration.is_finite() && *duration > 0.0))
 }
 
 pub async fn mix_dubbed_audio(background: &Path, voice: &Path, output: &Path) -> Result<()> {
@@ -319,7 +368,7 @@ pub async fn mix_dubbed_audio(background: &Path, voice: &Path, output: &Path) ->
     local_input(&mut command, voice, "mp3")?;
     command.args([
         "-filter_complex",
-        "[0:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.8[background];[1:a]aformat=sample_rates=44100:channel_layouts=stereo[voice];[background][voice]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:level=false:latency=true[mix]",
+        "[0:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.8[background];[1:a]aformat=sample_rates=44100:channel_layouts=stereo[voice];[background][voice]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95:level=false:latency=true[mix]",
         "-map", "[mix]", "-c:a", "aac", "-b:a", "192k", "-f", "ipod",
     ]).arg(&staged);
     run(command, "ffmpeg", "Mix background and dubbed speech").await?;
@@ -375,7 +424,7 @@ fn subtitle_command(input: &Path, srt: &Path, audio: Option<&Path>) -> Result<Co
         .args(["-protocol_whitelist", "file", "-f", "srt", "-i"])
         .arg(srt);
     if let Some(audio) = audio {
-        local_input(&mut command, audio, "mov")?;
+        local_input(&mut command, audio, "mov,mp3")?;
     }
     command.args([
         "-map",

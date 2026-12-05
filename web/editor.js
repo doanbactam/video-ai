@@ -18,6 +18,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   const exportAudio = get("export-audio");
   const exportButton = get("export-submit");
   const exportStatus = get("export-status");
+  const exportCancel = get("export-cancel");
   const exportError = get("export-error");
   const exportDownload = get("export-download");
   const list = get("cues");
@@ -52,7 +53,8 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     tracksLoaded: false,
     exportSubmitting: false,
     exportJob: null,
-    exportSegment: null,
+    exportCue: null,
+    cancellingExport: null,
   };
 
   function readVersions() {
@@ -127,6 +129,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
         throw new Error("Bản gốc và bản dịch có mốc thời gian khác nhau.");
       }
       return {
+        id: Symbol(),
         start: formatTime(cue.start_ms),
         end: formatTime(cue.end_ms),
         source: cue.text,
@@ -148,7 +151,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     current.found = null;
     current.page = 0;
     current.savedNotice = false;
-    current.exportSegment = null;
+    current.exportCue = null;
     const sourceOption = showCaptions.querySelector('option[value="source"]');
     for (const option of showCaptions.options) option.disabled = option !== sourceOption && !paired;
     showCaptions.value = paired ? "translated" : "source";
@@ -207,7 +210,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     current.saved = current.rows;
     current.tracksLoaded = false;
     current.exportable = false;
-    current.exportSegment = null;
+    current.exportCue = null;
     showExportError("");
     showExport(null, "");
     current.videoUrl = "";
@@ -455,7 +458,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     runEdit(current.rows.toSpliced(
       index, 1,
       { ...row, end: formatTime(boundary), source: source[0], translated: translated[0] },
-      { ...row, start: formatTime(boundary), source: source[1], translated: translated[1] },
+      { ...row, id: Symbol(), start: formatTime(boundary), source: source[1], translated: translated[1] },
     ), index);
     focusField(index + 1, "source");
   }
@@ -471,6 +474,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     }
     const join = (field) => [first[field].trim(), second[field].trim()].filter(Boolean).join("\n");
     runEdit(current.rows.toSpliced(index, 2, {
+      id: first.id,
       start: formatTime(Math.min(firstSpan.start, secondSpan.start)),
       end: formatTime(Math.max(firstSpan.end, secondSpan.end)),
       source: join("source"),
@@ -609,26 +613,39 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
       return;
     }
     displayError("");
-    current.exportSegment = { start_ms: span.start, end_ms: span.end };
+    current.exportCue = current.rows[index].id;
     if (exportMode.value === "soft") exportMode.value = "horizontal";
     refreshControls();
     exportPanel.scrollIntoView({ block: "nearest" });
     if (!exportButton.disabled) exportButton.focus({ preventScroll: true });
   }
 
+  function selectedSegment() {
+    if (!current.exportCue) return null;
+    const row = current.rows.find((cue) => cue.id === current.exportCue);
+    const span = row && parseSpan(row);
+    return span ? { start_ms: span.start, end_ms: span.end } : null;
+  }
+
   function refreshExport(locked) {
     exportPanel.hidden = !current.exportable && !current.exportJob;
     exportForm.hidden = !current.exportable;
     exportTrack.querySelector('option[value="translated"]').disabled = !current.translated;
-    const segment = current.exportSegment;
-    const range = segment ? formatTime(segment.start_ms) + " đến " + formatTime(segment.end_ms) : "";
-    get("export-segment").hidden = !segment || !current.exportable;
+    const selected = Boolean(current.exportCue);
+    const segment = selectedSegment();
+    const range = segment ? formatTime(segment.start_ms) + " đến " + formatTime(segment.end_ms)
+      : "Chọn lại câu có mốc thời gian hợp lệ.";
+    get("export-segment").hidden = !selected || !current.exportable;
     if (get("export-range").textContent !== range) get("export-range").textContent = range;
-    exportMode.querySelector('option[value="soft"]').disabled = Boolean(segment);
+    exportMode.querySelector('option[value="soft"]').disabled = selected;
     get("export-full").disabled = locked;
-    const blocked = locked || !current.tracksLoaded || Boolean(exportPending(current.exportJob));
+    const pending = Boolean(exportPending(current.exportJob));
+    const blocked = locked || !current.tracksLoaded || pending;
     for (const control of [exportMode, exportTrack, exportAudio, exportButton]) control.disabled = blocked;
-    const label = segment ? "xuất đoạn" : "xuất video";
+    exportButton.disabled = blocked || (selected && !segment);
+    exportCancel.hidden = !pending;
+    exportCancel.disabled = current.cancellingExport === current.exportJob?.id;
+    const label = selected ? "xuất đoạn" : "xuất video";
     exportButton.textContent = dirty() ? "Lưu và " + label : label[0].toUpperCase() + label.slice(1);
   }
 
@@ -705,7 +722,8 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     const options = {
       mode: exportMode.value,
       track: exportTrack.value,
-      segment: current.exportSegment,
+      segment: selectedSegment(),
+      dub: exportAudio.value !== "original",
       keep_background: exportAudio.value === "dubbed",
     };
     current.exportSubmitting = true;
@@ -734,6 +752,21 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
       refreshControls();
     }
     if (job) await followExport(job);
+  }
+
+  async function cancelExport() {
+    const job = current.exportJob;
+    if (!exportPending(job) || current.cancellingExport === job.id) return;
+    current.cancellingExport = job.id;
+    refreshControls();
+    try {
+      await fetch(path(job.id), { method: "DELETE" }).then(json);
+    } catch (cause) {
+      if (current.exportJob?.id === job.id) showExportError(cause.message);
+    } finally {
+      if (current.cancellingExport === job.id) current.cancellingExport = null;
+      refreshControls();
+    }
   }
 
   function resetPreview() {
@@ -849,8 +882,9 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   closeButton.addEventListener("click", () => closeEditor());
   saveButton.addEventListener("click", saveVersion);
   exportForm.addEventListener("submit", startExport);
+  exportCancel.addEventListener("click", cancelExport);
   get("export-full").addEventListener("click", () => {
-    current.exportSegment = null;
+    current.exportCue = null;
     refreshControls();
     if (!exportMode.disabled) exportMode.focus();
   });

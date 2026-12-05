@@ -276,6 +276,7 @@
           <label>Âm thanh
             <select id="editor-export-audio">
               <option value="original">Âm thanh gốc</option>
+              <option value="voice">Chỉ giọng lồng tiếng</option>
               <option value="dubbed">Lồng tiếng · Giữ nền</option>
             </select>
           </label>
@@ -283,6 +284,7 @@
         </form>
         <div class="editor-export-result">
           <p class="hint" id="editor-export-status" role="status"></p>
+          <button class="button-outline" id="editor-export-cancel" type="button" hidden>Hủy xuất</button>
           <a class="button-outline" id="editor-export-download" download hidden>Tải video</a>
         </div>
         <p class="message error" id="editor-export-error" role="alert" hidden></p>
