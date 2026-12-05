@@ -100,14 +100,14 @@ pub fn validate_cut_bottom(percent: u8) -> Result<()> {
     Ok(())
 }
 
-fn subtitle_gradient() -> impl Iterator<Item = String> {
-    const BANDS: u32 = 24;
-    (0..BANDS).map(|band| {
-        let y_from = 760 + 240 * band / BANDS;
-        let y_to = 760 + 240 * (band + 1) / BANDS;
-        let opacity = 0.77 * ((f64::from(band) + 0.5) / f64::from(BANDS)).powf(1.55);
-        format!("drawbox=x=0:y=trunc(ih*{y_from}/1000):w=iw:h=max(1\\,trunc(ih*{y_to}/1000)-trunc(ih*{y_from}/1000)):color=0x0a0f14@{opacity:.3}:t=fill")
-    })
+fn subtitle_gradient() -> Vec<u8> {
+    let mut image =
+        b"P7\nWIDTH 2\nHEIGHT 256\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n".to_vec();
+    for row in 0..=255 {
+        let alpha = (196.0 * (f64::from(row) / 255.0).powf(1.55)).round() as u8;
+        image.extend_from_slice(&[10, 15, 20, alpha, 10, 15, 20, alpha]);
+    }
+    image
 }
 
 pub struct Options<'a> {
@@ -239,7 +239,11 @@ pub async fn render(
         filters.push("scale=720:1030:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=720:1280:(ow-iw)/2:250:color=black,setsar=1,fps=30".into());
     }
     if options.cut_bottom_percent.is_some() {
-        filters.extend(subtitle_gradient());
+        fs::write(work.path().join("gradient.pam"), subtitle_gradient()).await?;
+        let base = filters.join(",");
+        filters = vec![format!(
+            "{base}[base];movie=gradient.pam:format_name=pam_pipe[shade];[shade][base]scale2ref=w=iw:h=max(2\\,trunc(ih*0.12)*2)[gradient][picture];[picture][gradient]overlay=y=main_h-overlay_h:eof_action=repeat"
+        )];
     }
     if matches!(options.layout, Layout::Vertical)
         && let Some(title) = options.title.filter(|value| !value.is_empty())
@@ -377,10 +381,43 @@ async fn video_is_portrait(input: &Path) -> Result<bool> {
     struct Dimensions {
         width: u32,
         height: u32,
+        sample_aspect_ratio: Option<String>,
+        #[serde(default)]
+        side_data_list: Vec<DisplayMatrix>,
     }
-    let probe: Probe = serde_json::from_slice(&probe_video(input, "stream=width,height").await?)?;
+    #[derive(Deserialize)]
+    struct DisplayMatrix {
+        rotation: Option<i32>,
+    }
+    let probe: Probe = serde_json::from_slice(
+        &probe_video(
+            input,
+            "stream=width,height,sample_aspect_ratio:stream_side_data=rotation",
+        )
+        .await?,
+    )?;
     let stream = probe.streams.first().context("input has no video stream")?;
-    Ok(stream.height > stream.width)
+    let (numerator, denominator) = stream
+        .sample_aspect_ratio
+        .as_deref()
+        .and_then(|ratio| ratio.split_once(':'))
+        .and_then(|(num, den)| Some((num.parse::<u64>().ok()?, den.parse::<u64>().ok()?)))
+        .filter(|&(num, den)| {
+            num > 0 && den > 0 && num <= u32::MAX.into() && den <= u32::MAX.into()
+        })
+        .unwrap_or((1, 1));
+    let width = u64::from(stream.width) * numerator;
+    let height = u64::from(stream.height) * denominator;
+    let rotation = stream
+        .side_data_list
+        .iter()
+        .find_map(|data| data.rotation)
+        .unwrap_or(0);
+    Ok(if rotation.rem_euclid(180) == 90 {
+        width > height
+    } else {
+        height > width
+    })
 }
 
 async fn probe_video(input: &Path, entries: &str) -> Result<Vec<u8>> {

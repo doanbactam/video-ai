@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{fs, io::AsyncReadExt};
 
 use crate::{
+    background_cache::BackgroundCache,
     clips, dubbing, media,
     provider::Provider,
     render::{self, Layout},
@@ -77,6 +78,7 @@ pub struct Request {
     pub clips: Option<clips::Options>,
     pub segment: Option<render::Segment>,
     pub cut_bottom_percent: Option<u8>,
+    pub background_cache: Option<Arc<BackgroundCache>>,
 }
 
 impl Timings {
@@ -108,6 +110,7 @@ impl Request {
             clips: None,
             segment: None,
             cut_bottom_percent: None,
+            background_cache: None,
         }
     }
 
@@ -415,14 +418,14 @@ pub async fn run(
         let background = if request.keep_background {
             notify(Stage::Separating);
             let stage_start = Instant::now();
-            let path = media::separate_background(
-                video
-                    .as_deref()
-                    .context("background separation requires source audio")?,
-                working,
-                request.segment,
-            )
-            .await?;
+            let source = video
+                .as_deref()
+                .context("background separation requires source audio")?;
+            let path = if let Some(cache) = &request.background_cache {
+                cache.separate(source, working, request.segment).await?
+            } else {
+                media::separate_background(source, working, request.segment).await?
+            };
             timings.separating = Some(elapsed(stage_start));
             path
         } else {

@@ -27,6 +27,7 @@ use tokio_util::{io::ReaderStream, sync::CancellationToken};
 use uuid::Uuid;
 
 use crate::{
+    background_cache::{BackgroundCache, DIRECTORY_MARKER, DIRECTORY_PREFIX},
     clips, dubbing, media,
     pipeline::{self, Artifact, CaptionSource, CueTracks, Input, Request, Stage, Timings},
     provider::Provider,
@@ -47,6 +48,7 @@ struct App {
     jobs: Arc<Mutex<HashMap<Uuid, Arc<Job>>>>,
     probes: Arc<Mutex<HashMap<String, CachedProbe>>>,
     capacity: Arc<Semaphore>,
+    background_cache: Arc<BackgroundCache>,
     shutting_down: CancellationToken,
 }
 
@@ -114,27 +116,36 @@ impl App {
         Ok(provider.value.clone())
     }
 
-    fn begin_job(&self, id: Uuid) -> Arc<Job> {
+    async fn begin_job(
+        &self,
+        id: Uuid,
+        parent: Option<Uuid>,
+        work: &Path,
+    ) -> anyhow::Result<Arc<Job>> {
+        let status = JobStatus {
+            id: id.to_string(),
+            stage: Stage::Queued,
+            error: None,
+            timings_ms: None,
+            artifacts: Vec::new(),
+            parent_id: parent.as_ref().map(Uuid::to_string),
+        };
+        let mut pending = fs::File::create(work.join("pending.json")).await?;
+        pending.write_all(&serde_json::to_vec(&status)?).await?;
+        pending.sync_all().await.context("save pending job")?;
         let job = Arc::new(Job {
-            status: Mutex::new(JobStatus {
-                id: id.to_string(),
-                stage: Stage::Queued,
-                error: None,
-                timings_ms: None,
-                artifacts: Vec::new(),
-                parent_id: None,
-            }),
+            status: Mutex::new(status),
             cancel: self.shutting_down.child_token(),
         });
         self.jobs.lock().unwrap().insert(id, job.clone());
-        job
+        Ok(job)
     }
 
     async fn run_scheduled(self, id: Uuid, request: Request) -> anyhow::Result<()> {
         let working = tempfile::Builder::new()
             .prefix("scheduled-")
             .tempdir_in(&self.data)?;
-        let job = self.begin_job(id);
+        let job = self.begin_job(id, None, working.path()).await?;
         let permit = tokio::select! {
             biased;
             _ = job.cancel.cancelled() => {
@@ -279,8 +290,20 @@ pub async fn serve(bind: SocketAddr, data: PathBuf, concurrency: usize) -> anyho
     let listener = TcpListener::bind(bind).await.context("bind web server")?;
     let actual_bind = listener.local_addr()?;
     let data = fs::canonicalize(data).await?;
+    let data_lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(data.join(".service.lock"))
+        .context("open service data lock")?;
+    data_lock
+        .try_lock()
+        .context("service data directory is already in use")?;
+    recover_interrupted_jobs(&data).await?;
     settings::initialize(&data)?;
     let app = App {
+        background_cache: Arc::new(BackgroundCache::new(&data)?),
         data,
         provider: Arc::new(Mutex::new(VersionedProvider {
             revision: settings::revision(),
@@ -590,7 +613,10 @@ async fn submit(
     }
 
     let id = Uuid::new_v4();
-    let job = app.begin_job(id);
+    let job = app
+        .begin_job(id, None, working.path())
+        .await
+        .map_err(ApiError::internal)?;
     let status = job.snapshot();
     tokio::spawn(async move {
         let _ = app.run_job(id, job, request, working, permit).await;
@@ -865,6 +891,9 @@ async fn export_video(
     request.cut_bottom_percent = input.cut_bottom_percent;
     request.dub = input.dub || input.keep_background;
     request.keep_background = input.keep_background;
+    if request.keep_background {
+        request.background_cache = Some(Arc::clone(&app.background_cache));
+    }
     match input.mode {
         ExportMode::Soft => request.embed = true,
         ExportMode::Horizontal => request.layout = Some(Layout::Horizontal),
@@ -877,8 +906,10 @@ async fn export_video(
         .tempdir_in(&app.data)
         .map_err(ApiError::internal)?;
     let id = Uuid::new_v4();
-    let job = app.begin_job(id);
-    job.status.lock().unwrap().parent_id = Some(parent.to_string());
+    let job = app
+        .begin_job(id, Some(parent), working.path())
+        .await
+        .map_err(ApiError::internal)?;
     let status = job.snapshot();
     tokio::spawn(async move {
         let _ = app.run_job(id, job, request, working, permit).await;
@@ -893,6 +924,53 @@ async fn publish_job(
     status: &JobStatus,
 ) -> anyhow::Result<()> {
     publish_status(working.join("outputs"), data, id, status).await
+}
+
+async fn recover_interrupted_jobs(data: &Path) -> anyhow::Result<()> {
+    let mut entries = fs::read_dir(data).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with(DIRECTORY_PREFIX)
+            && entry.file_type().await?.is_dir()
+            && fs::try_exists(entry.path().join(DIRECTORY_MARKER)).await?
+        {
+            fs::remove_dir_all(entry.path())
+                .await
+                .context("remove expired background cache")?;
+            continue;
+        }
+        if !["work-", "export-", "scheduled-"]
+            .iter()
+            .any(|prefix| name.to_string_lossy().starts_with(prefix))
+            || !entry.file_type().await?.is_dir()
+        {
+            continue;
+        }
+        let work = entry.path();
+        let pending = match fs::read(work.join("pending.json")).await {
+            Ok(pending) => pending,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).context("read pending job"),
+        };
+        let Ok(mut status) = serde_json::from_slice::<JobStatus>(&pending) else {
+            // The previous server may have stopped before handing out the job ID.
+            continue;
+        };
+        let id = Uuid::parse_str(&status.id).context("invalid pending job ID")?;
+        if !fs::try_exists(data.join(id.to_string()).join("status.json")).await? {
+            status.stage = Stage::Failed;
+            status.error = Some("the server stopped while this job was running".into());
+            status.artifacts.clear();
+            let staging = tempfile::Builder::new()
+                .prefix("terminal-")
+                .tempdir_in(data)?;
+            publish_status(staging.path().to_path_buf(), data, id, &status).await?;
+        }
+        fs::remove_dir_all(work)
+            .await
+            .context("remove interrupted job workspace")?;
+    }
+    Ok(())
 }
 
 async fn publish_status(

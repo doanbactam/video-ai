@@ -3,6 +3,7 @@
 
 import argparse
 from html.parser import HTMLParser
+from uuid import uuid4
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -91,8 +92,13 @@ def await_job(port, job_id):
     raise RuntimeError("the isolated OpenCreator job did not reach a terminal stage")
 
 
-def verify(port, calls, settings):
+def verify(port, calls, settings, interrupted_id, parent_id, work):
     request(port, "/healthz", 204)
+    interrupted = await_job(port, interrupted_id)
+    require(interrupted["stage"] == "failed" and not interrupted["artifacts"],
+            "an interrupted job must fail without exposing partial files")
+    require(interrupted["parent_id"] == parent_id, "recovery lost the source job reference")
+    require(not work.exists(), "interrupted job workspace survived recovery")
     listed = Assets()
     for page in ("/", "/workspace", "/agent", "/settings", "/schedules", "/extensions"):
         html, content_type = request(port, page, 200)
@@ -148,6 +154,12 @@ def main():
 
     try:
         with ThreadingHTTPServer(("127.0.0.1", 0), FailingProvider) as mock, tempfile.TemporaryDirectory() as root:
+            interrupted_id, parent_id = str(uuid4()), str(uuid4())
+            work = Path(root) / "export-interrupted"
+            work.mkdir()
+            (work / "pending.json").write_text(json.dumps({
+                "id": interrupted_id, "stage": "queued", "parent_id": parent_id, "artifacts": [],
+            }))
             Thread(target=mock.serve_forever, daemon=True).start()
             provider = f"http://127.0.0.1:{mock.server_port}/v1"
             env = os.environ.copy()
@@ -158,7 +170,7 @@ def main():
                 args.binary.resolve(), "serve", "--bind", "127.0.0.1:0", "--data", root,
             ], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) as server:
                 try:
-                    count = verify(wait_for_server(server), calls, args.settings)
+                    count = verify(wait_for_server(server), calls, args.settings, interrupted_id, parent_id, work)
                 finally:
                     if server.poll() is None:
                         server.send_signal(signal.SIGINT)
@@ -170,7 +182,7 @@ def main():
     except (OSError, RuntimeError, ValueError) as error:
         print(f"Preflight check failed: {error}", file=sys.stderr)
         return 1
-    print(f"Verified {count} web assets, 404 handling, redacted provider failure and offline SRT export.")
+    print(f"Verified {count} web assets, interrupted-job recovery, 404 handling, provider failure and offline SRT export.")
     return 0
 
 

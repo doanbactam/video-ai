@@ -62,6 +62,8 @@ Với phụ đề đã in ở đáy video, chọn MP4 và mở **Bỏ phụ đ�
 
 Bước giữ nền cần `demucs` và mô hình `htdemucs`, cùng dịch vụ TTS đã cấu hình. Cài Demucs trong môi trường Python có PyTorch/TorchAudio tương thích và thêm binary vào `PATH`. Lượt đầu có thể tải mô hình. Có thể cấu hình worker khác qua `OPENCREATOR_BACKGROUND_SEPARATOR`, một executable nhận hai đối số đường dẫn WAV nguồn và WAV phần nền. WAV phần nền phải khớp thời lượng WAV nguồn. MKV và MP4 dùng giọng lồng tiếng đã chọn. Khi có âm thanh nguồn và chọn giữ nền, bản xuất dùng `dubbed-mix.m4a` chứa giọng lồng tiếng và phần nền. Video không có track âm thanh dùng trực tiếp giọng lồng tiếng. Chất lượng tách lời thoại thay đổi theo độ chồng lấp của tiếng nói, tiếng hát và các âm thanh khác.
 
+Khi xuất lại cùng khoảng thời gian của một video, máy chủ có thể tái sử dụng nền do Demucs đã tách, kể cả sau khi lưu một bản sửa phụ đề. Giọng lồng được tạo từ phụ đề đang chọn. Bộ nhớ đệm dùng trong phiên máy chủ hiện tại. Sau khi máy chủ tắt đột ngột, tác vụ đã nhận vẫn có mã tra cứu và được ghi là gián đoạn. Có thể mở lại nguồn hoặc phiên bản phụ đề đã lưu để xuất lại.
+
 ```sh
 ./target/release/opencreator run --input video.mp4 --captions tieng-viet.srt \
   --dub --keep-background --embed --output output/dubbed
