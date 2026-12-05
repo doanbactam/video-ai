@@ -18,6 +18,12 @@ const customTarget = byId("target-custom");
 const customSource = byId("source-custom");
 const embed = byId("embed");
 const preview = byId("preview-video");
+const previewCard = byId("preview-card");
+const previewScreen = byId("preview-screen");
+const previewMessage = byId("preview-message");
+const captionRow = byId("caption-row");
+const toolSwitcher = byId("tool-switcher");
+const speechCard = byId("speech-card");
 const dropZone = byId("drop-zone");
 const artifacts = byId("artifacts");
 const progress = byId("job-progress");
@@ -53,7 +59,7 @@ const stages = {
   rendering: "Đang kết xuất video.",
   clipping: "Đang chọn và cắt đoạn nổi bật.",
   muxing: "Đang gắn phụ đề vào video.",
-  done: "Xử lý hoàn tất. Chọn tệp bên dưới để tải xuống.",
+  done: "Xử lý hoàn tất.",
   failed: "Tác vụ gặp lỗi.",
   cancelled: "Tác vụ đã được hủy.",
 };
@@ -97,6 +103,8 @@ function updateForm() {
   const audioOnly = isFile && audioFile(state.video?.name);
   const withSubtitles = !onlyDownloading();
   const hasCaptions = captionsInput.files.length > 0;
+  const captionSlot = byId(captionsOnly ? "captions-panel" : "media-option-fields");
+  if (captionRow.parentElement !== captionSlot) captionSlot.prepend(captionRow);
   const working = busy();
   fields.disabled = working;
   mediaControls.sync(state.mode, onlyDownloading(), audioOnly);
@@ -110,9 +118,9 @@ function updateForm() {
   videoInput.disabled = !isFile;
   downloadOnly.disabled = state.mode !== "url";
   byId("subtitle-settings").hidden = !withSubtitles;
-  byId("source-language").hidden = captionsOnly;
+  byId("source-language").hidden = captionsOnly || hasCaptions;
+  byId("native-captions-row").hidden ||= hasCaptions;
   byId("embed-row").hidden = captionsOnly || audioOnly;
-  byId("preview-card").hidden = captionsOnly;
   target.disabled = !withSubtitles;
   source.disabled = !withSubtitles || hasCaptions || captionsOnly;
   for (const [select, custom] of [[target, customTarget], [source, customSource]]) {
@@ -122,11 +130,10 @@ function updateForm() {
   }
   captionsInput.disabled = !withSubtitles;
   embed.disabled = !withSubtitles || captionsOnly || audioOnly;
-  byId("source-hint").hidden = !hasCaptions || captionsOnly;
   byId("clear-caption").hidden = !hasCaptions;
-  byId("optional-caption").hidden = captionsOnly;
-  setText(byId("caption-hint"), captionsOnly ? "Tối đa 2 MiB." : "Tối đa 2 MiB. Dùng tệp này để bỏ qua bước nhận diện lời nói.");
-  setText(byId("submit-text"), working ? "Đang xử lý…" : captionsOnly ? "Xử lý phụ đề" : withSubtitles ? "Tạo phụ đề" : "Tải video");
+  byId("caption-attached").hidden = captionsOnly || !hasCaptions;
+  setText(byId("submit-text"), working ? "Đang xử lý…" : !withSubtitles ? "Tải xuống"
+    : target.value ? "Dịch phụ đề" : captionsOnly ? "Chuyển đổi phụ đề" : "Tạo phụ đề");
 }
 
 function changeMode(mode) {
@@ -141,22 +148,20 @@ function showVideoPreview() {
   if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
   state.previewUrl = null;
   state.previewJob = null;
+  const file = state.mode === "file" ? state.video : null;
+  if (file) state.previewUrl = URL.createObjectURL(file);
+  setPreviewSource(state.previewUrl, file?.name);
+}
+
+function setPreviewSource(url, name = "") {
   preview.replaceChildren();
   preview.removeAttribute("src");
-  preview.load();
-  const file = state.mode === "file" ? state.video : null;
-  setText(byId("preview-name"), file?.name || "");
-  byId("preview-caption").hidden = true;
-  byId("preview-empty").hidden = Boolean(file);
-  preview.hidden = !file;
-  if (file) {
-    state.previewUrl = URL.createObjectURL(file);
-    preview.src = state.previewUrl;
-  } else {
-    setText(byId("preview-message"), state.mode === "url"
-      ? "Video trực tuyến sẽ được tải khi bắt đầu xử lý."
-      : "Chọn video cục bộ để xem trước.");
-  }
+  if (url) preview.src = url;
+  else preview.load();
+  setText(byId("preview-name"), name);
+  previewCard.hidden = previewScreen.hidden = preview.hidden = !url;
+  previewScreen.classList.toggle("audio-preview", audioFile(name));
+  previewMessage.hidden = true;
 }
 
 function selectVideo(file) {
@@ -168,7 +173,7 @@ function selectVideo(file) {
     error = "Tệp phải có dung lượng trên 0 byte và tối đa 1 GiB.";
   }
   state.video = error ? null : file;
-  setText(byId("file-label"), state.video?.name || "Kéo video hoặc âm thanh vào đây");
+  setText(byId("file-label"), state.video?.name || "Chọn hoặc thả tệp");
   showError(byId("form-error"), error);
   showVideoPreview();
   updateForm();
@@ -231,7 +236,7 @@ function artifactTitle(name) {
   if (/^bilingual\./.test(name)) return "Phụ đề song ngữ";
   if (/^portrait\./.test(name)) return "Phụ đề ngắn cho video dọc";
   if (name === "rendered.mp4") return "Video đã kết xuất";
-  if (name.startsWith("clip-")) return "Đoạn nổi bật";
+  if (/^clip-\d+\.mp4$/.test(name)) return "Đoạn nổi bật " + Number(name.slice(5, -4));
   if (name === "dubbed.mp3") return "Giọng lồng theo mốc phụ đề";
   if (name === "dubbed-mix.m4a") return "Lồng tiếng có nhạc nền và hiệu ứng";
   if (name === "narration.mp3") return "Giọng đọc";
@@ -241,7 +246,12 @@ function artifactTitle(name) {
 }
 
 function renderArtifacts(files) {
-  artifacts.replaceChildren(...files.map((file) => {
+  const extraFiles = byId("extra-files");
+  const extraArtifacts = byId("extra-artifacts");
+  const secondary = ({ name }) => /^(?:source\.vtt$|translated\.vtt$|bilingual\.|portrait\.|clips\.json$)/.test(name);
+  const primary = files.filter((file) => !secondary(file));
+  const additional = primary.length ? files.filter(secondary) : [];
+  const buildRow = (file) => {
     const item = document.createElement("li");
     const link = document.createElement("a");
     link.className = "artifact-link";
@@ -252,8 +262,10 @@ function renderArtifacts(files) {
     label.className = "artifact-label";
     label.textContent = artifactTitle(file.name);
     const name = document.createElement("small");
-    name.textContent = file.name;
-    label.append(name);
+    if (label.textContent !== file.name) {
+      name.textContent = file.name.split(".").at(-1).toUpperCase();
+      label.append(name);
+    }
     const arrow = document.createElement("span");
     arrow.className = "artifact-arrow";
     arrow.setAttribute("aria-hidden", "true");
@@ -261,7 +273,11 @@ function renderArtifacts(files) {
     link.append(label, arrow);
     item.append(link);
     return item;
-  }));
+  };
+  artifacts.replaceChildren(...(primary.length ? primary : files).map(buildRow));
+  extraArtifacts.replaceChildren(...additional.map(buildRow));
+  extraFiles.hidden = additional.length === 0;
+  extraFiles.open = false;
   artifacts.hidden = files.length === 0;
 }
 
@@ -282,14 +298,8 @@ function showPreviewCaptions(files, jobId) {
   if (state.previewJob === jobId) return;
   const local = state.previewUrl && state.jobVideo && state.jobVideo === state.video;
   const sourceMedia = files.find(file => file.name.startsWith("video.") || file.name.startsWith("audio."));
+  if (!local) setPreviewSource(sourceMedia?.url, sourceMedia?.name);
   if (!local && !sourceMedia) return;
-  if (!local) {
-    preview.src = sourceMedia.url;
-    byId("preview-card").hidden = false;
-    byId("preview-empty").hidden = true;
-    preview.hidden = false;
-    setText(byId("preview-name"), sourceMedia.name);
-  }
   const translated = files.find((file) => file.name === "translated.vtt");
   const original = files.find((file) => file.name === "source.vtt");
   preview.replaceChildren();
@@ -302,14 +312,6 @@ function showPreviewCaptions(files, jobId) {
     preview.append(track);
   }
   state.previewJob = jobId;
-  const message = byId("preview-caption");
-  setText(message, "Chọn phụ đề bằng nút CC trên trình phát.");
-  message.hidden = !translated && !original;
-}
-
-function statusLabel(text, tone) {
-  byId("status-badge").dataset.tone = tone;
-  setText(byId("status-label"), text);
 }
 
 function renderStatus() {
@@ -323,26 +325,19 @@ function renderStatus() {
   setText(cancelButton, state.upload ? "Dừng tải lên" : "Hủy tác vụ");
   retryButton.hidden = !job || state.misses < 2 || !active;
 
-  let label = "Sẵn sàng";
-  let tone = "idle";
-  let status = "Các tệp sẽ xuất hiện ở đây sau khi xử lý.";
+  let status = "Chưa có kết quả.";
   if (state.upload) {
-    label = "Đang gửi";
-    tone = "working";
-    status = "Đang gửi dữ liệu lên máy chủ.";
+    status = "Đang tải tệp lên.";
   } else if (active) {
-    label = state.misses >= 2 ? "Đang kết nối lại" : "Đang xử lý";
-    tone = "working";
-    if (state.misses >= 2) status = "Tạm thời chưa lấy được tiến độ. Hệ thống sẽ tự kiểm tra lại.";
+    if (state.misses >= 2) status = "Đang kết nối lại để cập nhật tiến độ.";
     else if (state.cancelling) status = "Đang hủy tác vụ.";
     else status = Object.hasOwn(stages, phase) ? stages[phase] : "Đang xử lý.";
   } else if (job) {
-    label = phase === "done" ? "Hoàn tất" : phase === "failed" ? "Có lỗi" : "Đã hủy";
-    tone = phase === "done" ? "success" : phase === "failed" ? "failed" : "idle";
     status = stages[phase];
   }
-  statusLabel(label, tone);
-  setText(byId("job-status"), status);
+  const statusText = byId("job-status");
+  statusText.classList.toggle("sr-only", phase === "done" || phase === "failed");
+  setText(statusText, status);
   showError(byId("job-error"), phase === "failed" ? serverError(job, 500) : state.actionError);
   updateForm();
 }
@@ -363,9 +358,6 @@ function updateJob(job) {
     if (job.stage === "done") {
       if (byId("job-history").open) refreshHistory();
       showPreviewCaptions(files, job.id);
-      if (state.mode === "url" && files.some((file) => file.name.startsWith("video."))) {
-        setText(byId("preview-message"), "Video đã sẵn sàng trong danh sách tệp xuất.");
-      }
     }
     if (job.stage !== "done") storeJob(null);
   }
@@ -440,7 +432,6 @@ function sendJob(data) {
       schedulePoll(400);
     } catch (error) {
       renderStatus();
-      statusLabel("Có lỗi", "failed");
       setText(byId("job-status"), "Chưa nhận được tác vụ đã gửi.");
       showError(byId("job-error"), error.message);
     }
@@ -491,13 +482,14 @@ function submitJob(event) {
   state.misses = 0;
   state.actionError = "";
   state.cancelling = false;
-  preview.replaceChildren();
-  byId("preview-caption").hidden = true;
-  if (state.mode === "url") setText(byId("preview-message"), "Video trực tuyến sẽ được tải khi bắt đầu xử lý.");
+  showVideoPreview();
   storeJob(null);
   renderArtifacts([]);
   renderTimings(null);
   sendJob(data);
+  const results = byId("results-title");
+  results.focus({ preventScroll: true });
+  results.scrollIntoView({ block: "nearest" });
 }
 
 async function cancelJob() {
@@ -541,7 +533,10 @@ async function refreshHistory() {
       button.type = "button";
       button.className = "text-button";
       const names = Array.isArray(job.artifacts) ? job.artifacts : [];
-      const title = job.parent_id ? "Bản phụ đề đã sửa" : artifactTitle(names.find(name => /^video\.|^rendered\.|^narration\./.test(name)) || names[0] || job.id);
+      const videoExport = names.find((name) => name === "rendered.mp4" || name === "subtitled.mkv");
+      const title = job.parent_id && !videoExport ? "Phiên bản phụ đề"
+        : names.length ? artifactTitle(videoExport || names.find(name => /^(?:video|narration)\./.test(name)) || names[0])
+          : "Tác vụ không có tệp";
       setText(button, title + " · " + date.format(job.updated_ms || 0));
       button.addEventListener("click", async () => {
         if (busy() || !subtitleEditor.allowNewJob()) return;
@@ -601,6 +596,30 @@ byId("sample").addEventListener("click", () => {
   urlInput.focus();
   showError(byId("form-error"), "");
 });
+document.addEventListener("click", (event) => {
+  if (!toolSwitcher.contains(event.target)) toolSwitcher.open = false;
+});
+toolSwitcher.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !toolSwitcher.open) return;
+  toolSwitcher.open = false;
+  toolSwitcher.querySelector("summary").focus();
+});
+function openSpeech() {
+  speechCard.hidden = false;
+  speechCard.open = true;
+  toolSwitcher.open = false;
+  byId("speech-text").focus();
+}
+byId("open-speech").addEventListener("click", () => {
+  subtitleEditor.showResults();
+  openSpeech();
+});
+speechCard.addEventListener("toggle", () => {
+  if (speechCard.open) return;
+  const hadFocus = speechCard.contains(document.activeElement);
+  speechCard.hidden = true;
+  if (hadFocus) toolSwitcher.querySelector("summary").focus();
+});
 downloadOnly.addEventListener("change", updateForm);
 target.addEventListener("change", updateForm);
 source.addEventListener("change", updateForm);
@@ -629,10 +648,10 @@ byId("clear-caption").addEventListener("click", () => {
   captionsInput.focus();
 });
 preview.addEventListener("error", () => {
-  if (!state.previewUrl) return;
-  preview.hidden = true;
-  byId("preview-empty").hidden = false;
-  setText(byId("preview-message"), "Trình duyệt không phát được tệp này. Bạn vẫn có thể xử lý video.");
+  if (!preview.getAttribute("src")) return;
+  previewScreen.hidden = true;
+  previewMessage.hidden = false;
+  setText(previewMessage, "Trình duyệt không phát được tệp này.");
 });
 cancelButton.addEventListener("click", cancelJob);
 retryButton.addEventListener("click", refreshStatus);
@@ -647,3 +666,4 @@ const subtitleEditor = window.createSubtitleEditor((job) => {
 });
 updateForm();
 restoreJob();
+if (location.hash === "#speech-card") openSpeech();

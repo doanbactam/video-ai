@@ -21,6 +21,8 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   const exportCancel = get("export-cancel");
   const exportError = get("export-error");
   const exportDownload = get("export-download");
+  const workbench = ["media-intro", "media-workspace"].map((id) => document.getElementById(id));
+  const speechCard = document.getElementById("speech-card");
   const list = get("cues");
   const media = get("video");
   const waveform = get("waveform");
@@ -176,6 +178,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   }
 
   function renderVersions() {
+    versions.hidden = current.projectVersions.length < 2;
     versions.replaceChildren(...current.projectVersions.map((id, index) => {
       const option = document.createElement("option");
       option.value = id;
@@ -194,6 +197,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     if (newProject) {
       writeVersions([job.id]);
       current.tracksLoaded = false;
+      exportPanel.open = false;
     }
     current.job = job;
     const sourceVideo = files.find((item) => item.name.startsWith("video.") || item.name.startsWith("audio."));
@@ -226,12 +230,13 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   function closeEditor(focus = true) {
     media.pause();
     panel.hidden = true;
+    for (const section of workbench) section.hidden = false;
+    speechCard.hidden = !speechCard.open;
     if (focus) {
       openButton.focus({ preventScroll: true });
       openButton.scrollIntoView({ block: "center" });
     } else {
-      media.removeAttribute("src");
-      media.load();
+      resetPreview();
     }
   }
 
@@ -274,6 +279,8 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   function openEditor() {
     if (!current.job) return;
     panel.hidden = false;
+    for (const section of workbench) section.hidden = true;
+    speechCard.hidden = true;
     heading.focus({ preventScroll: true });
     panel.scrollIntoView({ block: "start" });
     if (current.rows.length && !content.hidden) return;
@@ -330,7 +337,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     const actions = document.createElement("div");
     actions.className = "editor-actions";
     if (current.videoUrl) {
-      const jump = action("Xem từ đây", () => {
+      const jump = action("Xem", () => {
         const time = milliseconds(current.rows[index].start);
         if (time === null) {
           invalid(index, "start", "Mốc bắt đầu chưa hợp lệ ở câu " + (index + 1) + ".");
@@ -339,16 +346,35 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
         loadVideo(time);
       });
       jump.classList.add("editor-seek");
+      jump.setAttribute("aria-label", "Xem từ đây");
       actions.append(jump);
     }
-    if (current.exportable) actions.append(action("Chọn đoạn để xuất", () => chooseSegment(index)));
-    actions.append(action("Tách", () => splitCue(index)));
+    if (current.exportable) {
+      const select = action("Chọn đoạn", () => chooseSegment(index));
+      select.dataset.exportCue = "";
+      select.setAttribute("aria-label", "Chọn đoạn để xuất");
+      actions.append(select);
+    }
+    const more = document.createElement("details");
+    more.className = "cue-options";
+    more.name = "cue-options";
+    const summary = document.createElement("summary");
+    summary.textContent = "Thêm";
+    summary.setAttribute("aria-label", "Thao tác với câu " + (index + 1));
+    const options = document.createElement("div");
+    options.append(action("Tách câu", () => splitCue(index)));
     if (index + 1 < current.rows.length) {
-      actions.append(action("Gộp với câu sau", () => mergeCue(index)));
+      options.append(action("Gộp với câu sau", () => mergeCue(index)));
     }
     if (current.rows.length > 1) {
-      actions.append(action("Xóa", () => runEdit(current.rows.toSpliced(index, 1), Math.max(index - 1, 0))));
+      options.append(action("Xóa câu", () => {
+        const next = Math.min(index, current.rows.length - 2);
+        runEdit(current.rows.toSpliced(index, 1), next);
+        focusField(next, "source");
+      }));
     }
+    more.append(summary, options);
+    actions.append(more);
     head.append(cueIndex, actions);
     const times = document.createElement("div");
     times.className = "editor-times";
@@ -371,6 +397,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     list.replaceChildren(...current.rows.slice(first, first + pageSize).map((row, index) => renderCue(row, first + index)));
     if (scroll) list.scrollTop = 0;
     get("page").textContent = (current.page + 1) + " / " + (lastPage + 1);
+    get("pages").hidden = lastPage === 0;
     get("previous").disabled = current.page === 0;
     get("next").disabled = current.page === lastPage;
     current.editing = null;
@@ -615,6 +642,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     displayError("");
     current.exportCue = current.rows[index].id;
     if (exportMode.value === "soft") exportMode.value = "horizontal";
+    exportPanel.open = true;
     refreshControls();
     exportPanel.scrollIntoView({ block: "nearest" });
     if (!exportButton.disabled) exportButton.focus({ preventScroll: true });
@@ -638,6 +666,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     get("export-segment").hidden = !selected || !current.exportable;
     if (get("export-range").textContent !== range) get("export-range").textContent = range;
     exportMode.querySelector('option[value="soft"]').disabled = selected;
+    get("export-format-hint").hidden = exportMode.value === "soft";
     get("export-full").disabled = locked;
     const pending = Boolean(exportPending(current.exportJob));
     const blocked = locked || !current.tracksLoaded || pending;
@@ -646,12 +675,20 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     exportCancel.hidden = !pending;
     exportCancel.disabled = current.cancellingExport === current.exportJob?.id;
     const label = selected ? "xuất đoạn" : "xuất video";
+    get("export-title").textContent = selected ? "Xuất đoạn" : "Xuất video";
+    for (const item of list.children) {
+      const pressed = Boolean(current.exportCue && current.rows[Number(item.dataset.index)]?.id === current.exportCue);
+      item.querySelector("[data-export-cue]")?.setAttribute("aria-pressed", String(pressed));
+    }
+    get("export-summary-state").textContent = pending ? "Đang xuất" : current.exportJob?.stage === "done"
+      ? "Tệp đã sẵn sàng" : exportError.hidden ? "" : "Có lỗi";
     exportButton.textContent = dirty() ? "Lưu và " + label : label[0].toUpperCase() + label.slice(1);
   }
 
   function showExportError(message) {
     exportError.textContent = message;
     exportError.hidden = !message;
+    if (message && !exportPending(current.exportJob)) get("export-summary-state").textContent = "Có lỗi";
   }
 
   function showExport(job, message) {
@@ -775,6 +812,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     media.removeAttribute("src");
     media.load();
     media.hidden = true;
+    get("video-wrap").hidden = false;
     get("video-empty").hidden = false;
     get("video-error").hidden = true;
     get("live-caption").hidden = true;
@@ -785,6 +823,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     current.requestedSeek = start;
     if (!media.getAttribute("src")) media.src = current.videoUrl;
     media.hidden = false;
+    get("video-wrap").hidden = false;
     get("video-empty").hidden = true;
     get("video-error").hidden = true;
     if (media.readyState > 0) seekLoadedVideo();
@@ -882,6 +921,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   closeButton.addEventListener("click", () => closeEditor());
   saveButton.addEventListener("click", saveVersion);
   exportForm.addEventListener("submit", startExport);
+  exportMode.addEventListener("change", () => refreshControls());
   exportCancel.addEventListener("click", cancelExport);
   get("export-full").addEventListener("click", () => {
     current.exportCue = null;
@@ -899,6 +939,13 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   get("next").addEventListener("click", () => renderPage(current.page + 1));
   get("undo").addEventListener("click", () => historyStep(current.history, current.redo));
   get("redo").addEventListener("click", () => historyStep(current.redo, current.history));
+  list.addEventListener("keydown", (event) => {
+    const menu = event.target.closest(".cue-options[open]");
+    if (event.key === "Escape" && menu) {
+      menu.open = false;
+      menu.querySelector("summary").focus();
+    }
+  });
   get("find-next").addEventListener("click", findNext);
   get("replace-all").addEventListener("click", replaceAll);
   for (const control of ["search", "search-scope", "match-case"]) {
@@ -926,6 +973,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     if (!media.getAttribute("src")) return;
     media.hidden = true;
     get("video-error").hidden = false;
+    get("video-wrap").hidden = true;
     get("live-caption").hidden = true;
   });
   window.addEventListener("beforeunload", (event) => {
@@ -934,5 +982,5 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     event.returnValue = "";
   });
 
-  return { updateJob, allowNewJob };
+  return { updateJob, allowNewJob, showResults: () => { if (!panel.hidden) closeEditor(false); } };
 };

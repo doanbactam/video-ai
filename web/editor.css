@@ -1,5 +1,4 @@
 .subtitle-editor {
-  margin-top: 20px;
   padding: 22px;
   scroll-margin: 16px;
 }
@@ -47,21 +46,14 @@
 .editor-video-empty button { margin: 0; }
 
 .editor-live-caption {
-  position: absolute;
-  bottom: 43px;
-  left: 50%;
-  width: max-content;
-  max-width: 92%;
-  transform: translateX(-50%);
-  padding: 3px 6px;
-  border-radius: 4px;
-  color: #fff;
-  background: #111a;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  color: var(--ink);
+  background: var(--accent-pale);
   white-space: pre-line;
-  text-align: center;
-  font-size: clamp(11px, 1.28vw, 16px);
-  line-height: 1.35;
-  pointer-events: none;
+  font-size: 14px;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
@@ -143,6 +135,25 @@
 }
 .editor-cue-head .button-outline { font-size: 11px; padding: 4px 7px; }
 .editor-cue-head .editor-seek { color: var(--accent-hover); }
+.editor-cue-head [aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-pale);
+  color: var(--accent-hover);
+}
+.cue-options { position: relative; margin: 0; }
+.cue-options summary {
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.cue-options > div {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 5px;
+  gap: 5px;
+}
 .editor-cue-index { color: var(--muted); font-size: 11px; font-weight: 650; }
 .editor-times, .editor-texts { display: grid; gap: 7px; }
 .editor-times {
@@ -173,12 +184,13 @@
   .editor-preview { position: relative; top: auto; width: min(100%, 480px); }
 }
 @media (max-width: 560px) {
-  .subtitle-editor { padding: 15px; }
+  .subtitle-editor { padding: 12px; }
   .editor-heading { align-items: flex-start; flex-direction: column; }
   .editor-find-fields { grid-template-columns: 1fr 1fr; }
   .editor-find-fields label:last-child { grid-column: 1 / -1; }
   .editor-texts.is-paired { grid-template-columns: 1fr; }
-  .editor-cues { max-height: 65vh; }
+  .editor-cues { max-height: none; overflow: visible; padding: 0; }
+  .editor-cue-head .button-outline, .cue-options summary { min-height: 34px; padding: 7px 8px; }
 }
 
 .editor-export {
@@ -188,7 +200,11 @@
   border-radius: 9px;
   background: #f8f9fc;
 }
-.editor-export h3 { font-size: 14px; margin: 0 0 6px; }
+.editor-export > summary { width: 100%; padding: 3px 0; }
+.editor-export[open] > summary { margin-bottom: 10px; }
+#editor-export-summary-state { float: right; color: var(--muted); font-size: 12px; }
+.editor-export[open] #editor-export-summary-state { display: none; }
+#editor-export-format-hint { margin-top: 5px; }
 .editor-export-form {
   display: flex;
   flex-wrap: wrap;
@@ -217,3 +233,9 @@
 }
 .editor-export-segment .hint { font-variant-numeric: tabular-nums; }
 .editor-export-segment button { margin: 0; }
+
+@media (max-width: 560px) {
+  .editor-export-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .editor-export-form :is(label, .primary-button):nth-child(n + 3) { grid-column: 1 / -1; }
+  .editor-export-form select, .editor-export-form .primary-button { min-height: 40px; }
+}
