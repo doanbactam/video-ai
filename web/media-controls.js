@@ -41,6 +41,7 @@ const mediaControls = (() => {
     find("render-layout-row").hidden = mode === "captions" || audioOnly;
     find("render-title-row").hidden = mode === "captions" || audioOnly || layout.value !== "vertical";
     find("dub-voice-row").hidden = !dub.checked;
+    find("dub-background-row").hidden = !dub.checked || mode === "captions";
     find("clip-settings").hidden = mode === "captions" || audioOnly;
   }
 
@@ -52,6 +53,7 @@ const mediaControls = (() => {
     if (mode === "url" && !find("native-captions").checked) data.append("native_captions", "false");
     if (dub.checked) {
       data.append("dub", "true");
+      if (mode !== "captions" && find("dub-background").checked) data.append("keep_background", "true");
       const voice = find("dub-voice").value.trim();
       if (voice) data.append("voice", voice);
     }
@@ -109,7 +111,7 @@ const mediaControls = (() => {
       }
     }
   });
-  dub.addEventListener("change", () => { find("dub-voice-row").hidden = !dub.checked; });
+  dub.addEventListener("change", () => sync(currentMode, currentMode === "url" && find("download-only").checked, currentAudio));
   layout.addEventListener("change", () => { find("render-title-row").hidden = currentMode === "captions" || currentAudio || layout.value !== "vertical"; });
 
   find("clip-enable").addEventListener("change", (event) => {

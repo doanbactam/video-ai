@@ -48,6 +48,8 @@ const stages = {
   translating: "Đang dịch nội dung phụ đề.",
   subtitles: "Đang xuất phụ đề SRT và VTT.",
   dubbing: "Đang tạo giọng đọc theo mốc phụ đề.",
+  separating: "Đang tách lời thoại gốc khỏi âm thanh nền.",
+  mixing: "Đang trộn giọng lồng tiếng với âm thanh nền.",
   rendering: "Đang kết xuất video.",
   clipping: "Đang chọn và cắt đoạn nổi bật.",
   muxing: "Đang gắn phụ đề vào video.",
@@ -65,6 +67,8 @@ const timingNames = {
   subtitles: "Xuất phụ đề",
   native_captions: "Tìm phụ đề trên nền tảng",
   dubbing: "Lồng tiếng",
+  separating: "Tách âm thanh nền",
+  mixing: "Trộn âm thanh",
   rendering: "Kết xuất video",
   clipping: "Cắt đoạn nổi bật",
   muxing: "Gắn phụ đề vào video",
@@ -229,6 +233,7 @@ function artifactTitle(name) {
   if (name === "rendered.mp4") return "Video đã kết xuất";
   if (name.startsWith("clip-")) return "Đoạn nổi bật";
   if (name === "dubbed.mp3") return "Giọng lồng theo mốc phụ đề";
+  if (name === "dubbed-mix.m4a") return "Lồng tiếng có nhạc nền và hiệu ứng";
   if (name === "narration.mp3") return "Giọng đọc";
   if (/\.mkv$/i.test(name) && !/^(source|original|video)\./i.test(name)) return "Video kèm phụ đề";
   if (/\.(mp4|mkv|webm|mov|avi)$/i.test(name)) return "Video gốc";

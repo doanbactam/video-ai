@@ -152,6 +152,10 @@
                   <label for="dub-voice">Tên hoặc ID giọng</label>
                   <input type="text" id="dub-voice" list="speech-voices" maxlength="100" placeholder="Giọng mặc định">
                 </div>
+                <label class="check-row" id="dub-background-row" hidden>
+                  <input type="checkbox" id="dub-background">
+                  <span>Giữ nhạc nền và hiệu ứng <span class="hint">Tách giọng gốc trước khi trộn lời lồng tiếng.</span></span>
+                </label>
                 <div id="render-layout-row">
                   <label for="render-layout">Video có phụ đề in sẵn</label>
                   <select id="render-layout">
@@ -251,6 +255,10 @@
       <p id="editor-error" class="message error" role="alert" hidden></p>
       <section class="editor-export" id="editor-export" aria-labelledby="editor-export-title" hidden>
         <h3 id="editor-export-title">Xuất video</h3>
+        <div class="editor-export-segment" id="editor-export-segment" hidden>
+          <p class="hint" id="editor-export-range" role="status"></p>
+          <button class="button-outline" id="editor-export-full" type="button">Chọn cả video</button>
+        </div>
         <form class="editor-export-form" id="editor-export-form">
           <label>Định dạng
             <select id="editor-export-mode">
@@ -263,6 +271,12 @@
             <select id="editor-export-track">
               <option value="translated">Bản dịch</option>
               <option value="source">Bản gốc</option>
+            </select>
+          </label>
+          <label>Âm thanh
+            <select id="editor-export-audio">
+              <option value="original">Âm thanh gốc</option>
+              <option value="dubbed">Lồng tiếng · Giữ nền</option>
             </select>
           </label>
           <button class="primary-button" id="editor-export-submit" type="submit">Xuất video</button>

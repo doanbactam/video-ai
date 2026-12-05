@@ -9,6 +9,8 @@ use tempfile::{Builder, TempPath};
 use tokio::process::Command;
 use url::Url;
 
+use crate::render::{Segment, seconds};
+
 #[path = "downloader.rs"]
 mod downloader;
 pub use downloader::{
@@ -232,7 +234,99 @@ pub async fn split_audio(input: &Path, dir: &Path) -> Result<Vec<(PathBuf, u64)>
     Ok(segments)
 }
 
-pub async fn embed(input: &Path, srt: &Path, output: &Path) -> Result<()> {
+pub async fn separate_background(
+    input: &Path,
+    work: &Path,
+    segment: Option<Segment>,
+) -> Result<PathBuf> {
+    let work = absolute(work)?.join("separation");
+    tokio::fs::create_dir(&work).await?;
+    let source = work.join("source.wav");
+    let mut extract = ffmpeg();
+    if let Some(segment) = segment {
+        extract.args(["-ss", &seconds(segment.start_ms)]);
+    }
+    local_input(&mut extract, input, AUDIO_INPUT_DEMUXERS)?;
+    if let Some(segment) = segment {
+        extract.args(["-t", &seconds(segment.end_ms - segment.start_ms)]);
+    }
+    extract
+        .args([
+            "-map",
+            "0:a:0",
+            "-af",
+            "aresample=async=1:first_pts=0",
+            "-ac",
+            "2",
+            "-ar",
+            "44100",
+            "-c:a",
+            "pcm_s16le",
+        ])
+        .arg(&source);
+    run(extract, "ffmpeg", "Prepare audio for vocal separation").await?;
+
+    let background = if let Some(worker) = std::env::var_os("OPENCREATOR_BACKGROUND_SEPARATOR") {
+        let path = work.join("background.wav");
+        let mut command = Command::new(worker);
+        command.arg(&source).arg(&path);
+        run(
+            command,
+            "background separator",
+            "Separate original dialogue from background",
+        )
+        .await?;
+        path
+    } else {
+        let out = work.join("stems");
+        let mut command = Command::new("demucs");
+        command
+            .args([
+                "-n",
+                "htdemucs",
+                "--two-stems",
+                "vocals",
+                "--shifts",
+                "0",
+                "--float32",
+                "-o",
+            ])
+            .arg(&out)
+            .arg(&source);
+        run(
+            command,
+            "demucs",
+            "Separate original dialogue from background",
+        )
+        .await?;
+        out.join("htdemucs/source/no_vocals.wav")
+    };
+    let metadata = tokio::fs::metadata(&background)
+        .await
+        .context("separator produced no background stem")?;
+    ensure!(
+        metadata.is_file() && metadata.len() > 44,
+        "empty background stem"
+    );
+    Ok(background)
+}
+
+pub async fn mix_dubbed_audio(background: &Path, voice: &Path, output: &Path) -> Result<()> {
+    let output = absolute(output)?;
+    let staged = stage_output(&output)?;
+    let mut command = ffmpeg();
+    local_input(&mut command, background, "wav")?;
+    local_input(&mut command, voice, "mp3")?;
+    command.args([
+        "-filter_complex",
+        "[0:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.8[background];[1:a]aformat=sample_rates=44100:channel_layouts=stereo[voice];[background][voice]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:level=false:latency=true[mix]",
+        "-map", "[mix]", "-c:a", "aac", "-b:a", "192k", "-f", "ipod",
+    ]).arg(&staged);
+    run(command, "ffmpeg", "Mix background and dubbed speech").await?;
+    publish(staged, &output)
+}
+
+pub async fn embed(input: &Path, srt: &Path, output: &Path, audio: Option<&Path>) -> Result<()> {
     let output = absolute(output).context("Resolve the subtitled video output path")?;
     let is_mp4 = match output.extension().and_then(|extension| extension.to_str()) {
         Some("mp4") => true,
@@ -240,7 +334,7 @@ pub async fn embed(input: &Path, srt: &Path, output: &Path) -> Result<()> {
         _ => bail!("Subtitled video output must have an .mp4 or .mkv extension"),
     };
     let staged = stage_output(&output)?;
-    let mut command = subtitle_command(input, srt)?;
+    let mut command = subtitle_command(input, srt, audio)?;
     command.args(["-c:v", "copy", "-c:a", "copy"]);
     subtitle_output(&mut command, &staged, is_mp4);
 
@@ -249,7 +343,7 @@ pub async fn embed(input: &Path, srt: &Path, output: &Path) -> Result<()> {
             return Err(copy_error);
         }
         // Some uploaded codecs, such as Theora, cannot be written to MP4 unchanged.
-        let mut command = subtitle_command(input, srt)?;
+        let mut command = subtitle_command(input, srt, audio)?;
         command.args([
             "-c:v",
             "libx264",
@@ -273,23 +367,26 @@ pub async fn embed(input: &Path, srt: &Path, output: &Path) -> Result<()> {
     publish(staged, &output)
 }
 
-fn subtitle_command(input: &Path, srt: &Path) -> Result<Command> {
+fn subtitle_command(input: &Path, srt: &Path, audio: Option<&Path>) -> Result<Command> {
     let srt = absolute(srt).context("Resolve the subtitle path")?;
     let mut command = ffmpeg();
     local_input(&mut command, input, VIDEO_DEMUXERS)?;
     command
         .args(["-protocol_whitelist", "file", "-f", "srt", "-i"])
-        .arg(srt)
-        .args([
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a?",
-            "-map",
-            "1:s:0",
-            "-disposition:s:0",
-            "default",
-        ]);
+        .arg(srt);
+    if let Some(audio) = audio {
+        local_input(&mut command, audio, "mov")?;
+    }
+    command.args([
+        "-map",
+        "0:v:0",
+        "-map",
+        if audio.is_some() { "2:a:0" } else { "0:a?" },
+        "-map",
+        "1:s:0",
+        "-disposition:s:0",
+        "default",
+    ]);
     Ok(command)
 }
 

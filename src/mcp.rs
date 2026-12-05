@@ -221,7 +221,10 @@ impl Service {
             "export_video" => {
                 let args: Export = parse(args)?;
                 let url = format!("{}/exports", self.job_url(&args.job_id)?);
-                let payload = json!({"mode":args.mode,"track":args.track,"title":args.title});
+                let payload = json!({
+                    "mode":args.mode, "track":args.track, "title":args.title,
+                    "segment":args.segment, "keep_background":args.keep_background,
+                });
                 let mut result = self.json(self.client.post(url).json(&payload)).await?;
                 self.links(&mut result);
                 Ok(result)
@@ -446,6 +449,9 @@ struct Export {
     mode: String,
     track: Option<String>,
     title: Option<String>,
+    segment: Option<crate::render::Segment>,
+    #[serde(default)]
+    keep_background: bool,
 }
 
 fn tools() -> Vec<Value> {
@@ -494,8 +500,10 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "export_video",
-            "Queue a fresh video export from the selected job or revision. Soft produces a selectable MKV subtitle track. Horizontal and vertical burn subtitles into MP4. Poll the returned job ID.",
-            json!({"job_id":field(),"mode":{"type":"string","enum":["soft","horizontal","vertical"]},"track":{"type":"string","enum":["source","translated"]},"title":field()}),
+            "Queue a fresh video export from the selected job or revision. Soft produces a selectable MKV subtitle track. Horizontal and vertical burn subtitles into MP4 and can export just a source segment. Enable keep_background to dub with separated background audio. Poll the returned job ID.",
+            json!({"job_id":field(),"mode":{"type":"string","enum":["soft","horizontal","vertical"]},"track":{"type":"string","enum":["source","translated"]},"title":field(),
+                "segment":{"type":"object","properties":{"start_ms":{"type":"integer","minimum":0},"end_ms":{"type":"integer","minimum":1}},"required":["start_ms","end_ms"],"additionalProperties":false},
+                "keep_background":{"type":"boolean"}}),
             &["job_id", "mode"],
             false,
         ),

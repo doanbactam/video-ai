@@ -483,6 +483,7 @@ async fn submit(
     let mut download_option = None;
     let mut native_captions = None;
     let mut dub = None;
+    let mut keep_background = None;
     let mut voice = None;
     let mut layout = None;
     let mut title = None;
@@ -519,6 +520,9 @@ async fn submit(
                 native_captions = Some(read_flag(field).await?)
             }
             Some("dub") if dub.is_none() => dub = Some(read_flag(field).await?),
+            Some("keep_background") if keep_background.is_none() => {
+                keep_background = Some(read_flag(field).await?)
+            }
             Some("voice") if voice.is_none() => voice = Some(read_field(field).await?),
             Some("title") if title.is_none() => title = Some(read_field(field).await?),
             Some("clips") if clip_count.is_none() => clip_count = Some(read_number(field).await?),
@@ -568,6 +572,7 @@ async fn submit(
         CaptionSource::Whisper
     };
     request.dub = dub.unwrap_or(false);
+    request.keep_background = keep_background.unwrap_or(false);
     request.voice = voice.filter(|value| !value.is_empty());
     request.layout = layout;
     request.title = title.filter(|value| !value.is_empty());
@@ -811,6 +816,9 @@ struct ExportInput {
     mode: ExportMode,
     track: Option<ExportTrack>,
     title: Option<String>,
+    segment: Option<crate::render::Segment>,
+    #[serde(default)]
+    keep_background: bool,
 }
 
 async fn export_video(
@@ -850,6 +858,9 @@ async fn export_video(
     });
     request.captions = Some(directory.join(track));
     request.title = input.title;
+    request.segment = input.segment;
+    request.dub = input.keep_background;
+    request.keep_background = input.keep_background;
     match input.mode {
         ExportMode::Soft => request.embed = true,
         ExportMode::Horizontal => request.layout = Some(Layout::Horizontal),

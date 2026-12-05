@@ -207,3 +207,13 @@
 .editor-export-result { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .editor-export-result:has(.hint:not(:empty)) { margin-top: 8px; }
 .editor-export-result a { display: inline-block; text-decoration: none; }
+
+.editor-export-segment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.editor-export-segment .hint { font-variant-numeric: tabular-nums; }
+.editor-export-segment button { margin: 0; }

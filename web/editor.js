@@ -15,6 +15,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   const exportForm = get("export-form");
   const exportMode = get("export-mode");
   const exportTrack = get("export-track");
+  const exportAudio = get("export-audio");
   const exportButton = get("export-submit");
   const exportStatus = get("export-status");
   const exportError = get("export-error");
@@ -51,6 +52,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     tracksLoaded: false,
     exportSubmitting: false,
     exportJob: null,
+    exportSegment: null,
   };
 
   function readVersions() {
@@ -146,6 +148,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     current.found = null;
     current.page = 0;
     current.savedNotice = false;
+    current.exportSegment = null;
     const sourceOption = showCaptions.querySelector('option[value="source"]');
     for (const option of showCaptions.options) option.disabled = option !== sourceOption && !paired;
     showCaptions.value = paired ? "translated" : "source";
@@ -204,6 +207,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     current.saved = current.rows;
     current.tracksLoaded = false;
     current.exportable = false;
+    current.exportSegment = null;
     showExportError("");
     showExport(null, "");
     current.videoUrl = "";
@@ -334,6 +338,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
       jump.classList.add("editor-seek");
       actions.append(jump);
     }
+    if (current.exportable) actions.append(action("Chọn đoạn để xuất", () => chooseSegment(index)));
     actions.append(action("Tách", () => splitCue(index)));
     if (index + 1 < current.rows.length) {
       actions.append(action("Gộp với câu sau", () => mergeCue(index)));
@@ -597,13 +602,34 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     return job && !["done", "failed", "cancelled"].includes(job.stage);
   }
 
+  function chooseSegment(index) {
+    const span = parseSpan(current.rows[index]);
+    if (!span) {
+      invalid(index, "start", "Mốc thời gian không hợp lệ ở câu " + (index + 1) + ".");
+      return;
+    }
+    displayError("");
+    current.exportSegment = { start_ms: span.start, end_ms: span.end };
+    if (exportMode.value === "soft") exportMode.value = "horizontal";
+    refreshControls();
+    exportPanel.scrollIntoView({ block: "nearest" });
+    if (!exportButton.disabled) exportButton.focus({ preventScroll: true });
+  }
+
   function refreshExport(locked) {
     exportPanel.hidden = !current.exportable && !current.exportJob;
     exportForm.hidden = !current.exportable;
     exportTrack.querySelector('option[value="translated"]').disabled = !current.translated;
+    const segment = current.exportSegment;
+    const range = segment ? formatTime(segment.start_ms) + " đến " + formatTime(segment.end_ms) : "";
+    get("export-segment").hidden = !segment || !current.exportable;
+    if (get("export-range").textContent !== range) get("export-range").textContent = range;
+    exportMode.querySelector('option[value="soft"]').disabled = Boolean(segment);
+    get("export-full").disabled = locked;
     const blocked = locked || !current.tracksLoaded || Boolean(exportPending(current.exportJob));
-    for (const control of [exportMode, exportTrack, exportButton]) control.disabled = blocked;
-    exportButton.textContent = dirty() ? "Lưu và xuất video" : "Xuất video";
+    for (const control of [exportMode, exportTrack, exportAudio, exportButton]) control.disabled = blocked;
+    const label = segment ? "xuất đoạn" : "xuất video";
+    exportButton.textContent = dirty() ? "Lưu và " + label : label[0].toUpperCase() + label.slice(1);
   }
 
   function showExportError(message) {
@@ -622,7 +648,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     if (video) {
       exportDownload.href = video.url;
       exportDownload.download = name;
-      exportDownload.textContent = name.endsWith(".mkv") ? "Tải MKV" : "Tải MP4";
+      exportDownload.textContent = job.segment ? "Tải đoạn MP4" : name.endsWith(".mkv") ? "Tải MKV" : "Tải MP4";
     } else {
       exportDownload.removeAttribute("href");
     }
@@ -648,6 +674,9 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
           subtitles: "Đang chuẩn bị phụ đề…",
           muxing: "Đang gắn phụ đề vào video…",
           rendering: "Đang kết xuất video…",
+          separating: "Đang tách lời thoại gốc khỏi âm thanh nền…",
+          dubbing: "Đang tạo giọng lồng tiếng…",
+          mixing: "Đang trộn giọng lồng tiếng và âm thanh nền…",
           done: "Video đã sẵn sàng tải xuống.",
           failed: "Xuất video gặp lỗi.",
           cancelled: "Đã hủy xuất video.",
@@ -673,7 +702,12 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     const hasChanges = dirty();
     const body = hasChanges ? exportCues() : null;
     if (hasChanges && !body) return;
-    const options = { mode: exportMode.value, track: exportTrack.value };
+    const options = {
+      mode: exportMode.value,
+      track: exportTrack.value,
+      segment: current.exportSegment,
+      keep_background: exportAudio.value === "dubbed",
+    };
     current.exportSubmitting = true;
     showExportError("");
     displayError("");
@@ -690,7 +724,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
       const versionLabel = versions.selectedIndex === 0 && current.job.parent_id
         ? "Phiên bản đã lưu"
         : versions.selectedOptions[0]?.textContent;
-      job = { ...queued, mode: options.mode, versionLabel };
+      job = { ...queued, mode: options.mode, versionLabel, segment: options.segment };
       showExport(job, "Đang chờ xử lý…");
     } catch (cause) {
       showExport(null, "Chưa tạo được tác vụ xuất.");
@@ -815,6 +849,11 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   closeButton.addEventListener("click", () => closeEditor());
   saveButton.addEventListener("click", saveVersion);
   exportForm.addEventListener("submit", startExport);
+  get("export-full").addEventListener("click", () => {
+    current.exportSegment = null;
+    refreshControls();
+    if (!exportMode.disabled) exportMode.focus();
+  });
   versions.addEventListener("change", () => {
     if (dirty() && !window.confirm("Bỏ các thay đổi chưa lưu và mở phiên bản khác?")) {
       renderVersions();

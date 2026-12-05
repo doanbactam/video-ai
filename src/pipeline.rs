@@ -29,6 +29,8 @@ pub enum Stage {
     Translating,
     Subtitles,
     Dubbing,
+    Separating,
+    Mixing,
     Muxing,
     Rendering,
     Clipping,
@@ -68,10 +70,12 @@ pub struct Request {
     pub download_probe: Option<Arc<media::DownloadProbe>>,
     pub caption_source: CaptionSource,
     pub dub: bool,
+    pub keep_background: bool,
     pub voice: Option<String>,
     pub layout: Option<Layout>,
     pub title: Option<String>,
     pub clips: Option<clips::Options>,
+    pub segment: Option<render::Segment>,
 }
 
 impl Timings {
@@ -96,10 +100,12 @@ impl Request {
             download_probe: None,
             caption_source: CaptionSource::Auto,
             dub: false,
+            keep_background: false,
             voice: None,
             layout: None,
             title: None,
             clips: None,
+            segment: None,
         }
     }
 
@@ -108,6 +114,25 @@ impl Request {
     }
 
     pub fn validate(&self) -> Result<()> {
+        if self.keep_background {
+            ensure!(
+                self.dub && !self.download_only && !matches!(self.input, Input::CaptionsOnly),
+                "keeping the background requires dubbing and a source media file"
+            );
+        }
+        if let Some(segment) = self.segment {
+            segment.validate()?;
+            ensure!(
+                matches!(self.input, Input::Local { .. })
+                    && self.captions.is_some()
+                    && self.layout.is_some()
+                    && !self.embed
+                    && self.clips.is_none()
+                    && self.target.is_none()
+                    && !self.download_only,
+                "segment export requires local video, existing subtitles and an MP4 layout"
+            );
+        }
         if let Input::Remote(url) = &self.input {
             media::normalize_video_url(url)?;
         }
@@ -200,6 +225,10 @@ pub struct Timings {
     subtitles: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     dubbing: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    separating: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mixing: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     muxing: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -339,6 +368,16 @@ pub async fn run(
                 cues
             }
         };
+        let source = if let Some(segment) = request.segment {
+            let cues = segment.rebase(source);
+            ensure!(
+                !cues.is_empty(),
+                "the selected segment contains no subtitles"
+            );
+            cues
+        } else {
+            source
+        };
         let translated = if let Some(target) = request.target {
             notify(Stage::Translating);
             let stage_start = Instant::now();
@@ -358,6 +397,23 @@ pub async fn run(
         write_tracks(&output, &tracks, &mut artifacts).await?;
         timings.subtitles = Some(elapsed(stage_start));
 
+        let background = if request.keep_background {
+            notify(Stage::Separating);
+            let stage_start = Instant::now();
+            let path = media::separate_background(
+                video
+                    .as_deref()
+                    .context("background separation requires source audio")?,
+                working,
+                request.segment,
+            )
+            .await?;
+            timings.separating = Some(elapsed(stage_start));
+            Some(path)
+        } else {
+            None
+        };
+
         let audio = if request.dub {
             notify(Stage::Dubbing);
             let stage_start = Instant::now();
@@ -365,7 +421,17 @@ pub async fn run(
             dubbing::dub(preferred, request.voice.as_deref(), &path, working).await?;
             artifacts.push(artifact("dubbed.mp3"));
             timings.dubbing = Some(elapsed(stage_start));
-            Some(path)
+            if let Some(background) = background {
+                notify(Stage::Mixing);
+                let stage_start = Instant::now();
+                let mixed = output.join("dubbed-mix.m4a");
+                media::mix_dubbed_audio(&background, &path, &mixed).await?;
+                artifacts.push(artifact("dubbed-mix.m4a"));
+                timings.mixing = Some(elapsed(stage_start));
+                Some(mixed)
+            } else {
+                Some(path)
+            }
         } else {
             None
         };
@@ -382,6 +448,11 @@ pub async fn run(
                 video.as_deref().context("embedding requires a video")?,
                 &output.join(srt),
                 &output.join("subtitled.mkv"),
+                if request.keep_background {
+                    audio.as_deref()
+                } else {
+                    None
+                },
             )
             .await?;
             artifacts.push(artifact("subtitled.mkv"));
@@ -404,6 +475,7 @@ pub async fn run(
             let mut options = render::Options::new(layout);
             options.audio = audio.as_deref();
             options.title = request.title.as_deref();
+            options.segment = request.segment;
             render::render(
                 video.as_deref().context("render requires a video")?,
                 render::Captions::Cues(&cues),

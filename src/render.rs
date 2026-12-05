@@ -43,6 +43,42 @@ impl Preset {
     }
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Segment {
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+impl Segment {
+    pub fn validate(self) -> Result<()> {
+        ensure!(
+            self.start_ms < self.end_ms && self.end_ms <= i64::MAX as u64 / 1000,
+            "invalid video segment"
+        );
+        Ok(())
+    }
+
+    pub fn rebase(self, cues: Vec<Cue>) -> Vec<Cue> {
+        cues.into_iter()
+            .filter_map(|mut cue| {
+                let start = cue.start_ms.max(self.start_ms);
+                let end = cue.end_ms.min(self.end_ms);
+                if end <= start {
+                    return None;
+                }
+                cue.start_ms = start - self.start_ms;
+                cue.end_ms = end - self.start_ms;
+                Some(cue)
+            })
+            .collect()
+    }
+}
+
+pub(crate) fn seconds(ms: u64) -> String {
+    format!("{}.{:03}", ms / 1000, ms % 1000)
+}
+
 pub struct Options<'a> {
     pub layout: Layout,
     pub title: Option<&'a str>,
@@ -51,6 +87,8 @@ pub struct Options<'a> {
     pub crf: u8,
     pub font: Option<&'a str>,
     pub font_size: Option<u32>,
+    /// Source cut boundaries. Input cues use time relative to the start of this segment.
+    pub segment: Option<Segment>,
 }
 
 impl<'a> Options<'a> {
@@ -63,6 +101,7 @@ impl<'a> Options<'a> {
             crf: 22,
             font: None,
             font_size: None,
+            segment: None,
         }
     }
 }
@@ -92,6 +131,9 @@ pub async fn render(
             title.chars().count() <= 150 && !title.chars().any(char::is_control),
             "title must contain at most 150 printable characters"
         );
+    }
+    if let Some(segment) = options.segment {
+        segment.validate()?;
     }
     let output = absolute(output)?;
     let input = absolute(input)?;
@@ -151,12 +193,12 @@ pub async fn render(
     let mut command = Command::new("ffmpeg");
     command
         .current_dir(work.path())
+        .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y"]);
+    if let Some(segment) = options.segment {
+        command.args(["-ss", &seconds(segment.start_ms)]);
+    }
+    command
         .args([
-            "-hide_banner",
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-y",
             "-protocol_whitelist",
             "file",
             "-format_whitelist",
@@ -177,6 +219,9 @@ pub async fn render(
             .args(["-map", "0:v:0", "-map", "1:a:0", "-af", "apad", "-shortest"]);
     } else {
         command.args(["-map", "0:v:0", "-map", "0:a:0?"]);
+    }
+    if let Some(segment) = options.segment {
+        command.args(["-t", &seconds(segment.end_ms - segment.start_ms)]);
     }
     command
         .arg("-vf")
@@ -203,6 +248,11 @@ pub async fn render(
         ])
         .arg(&staged);
     check(command, "render video with FFmpeg").await?;
+    if options.segment.is_some() {
+        video_is_portrait(&staged)
+            .await
+            .context("the selected segment produced no video")?;
+    }
     staged
         .persist_noclobber(&output)
         .context("publish rendered MP4")?;
@@ -256,4 +306,32 @@ async fn check(mut command: Command, operation: &str) -> Result<Vec<u8>> {
         String::from_utf8_lossy(&result.stderr).trim()
     );
     Ok(result.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rebase_clips_overlapping_cues_and_drops_outside_cues() {
+        let segment = Segment {
+            start_ms: 1_000,
+            end_ms: 3_000,
+        };
+        let cue = |start_ms, end_ms, text: &str| Cue {
+            start_ms,
+            end_ms,
+            text: text.into(),
+        };
+        let result = segment.rebase(vec![
+            cue(100, 1_000, "before"),
+            cue(500, 1_500, "left"),
+            cue(2_000, 5_000, "right"),
+            cue(3_000, 4_000, "after"),
+        ]);
+        assert_eq!(
+            result,
+            vec![cue(0, 500, "left"), cue(1_000, 2_000, "right")]
+        );
+    }
 }

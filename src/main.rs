@@ -60,6 +60,9 @@ enum Command {
         /// Synthesize timestamp-aligned narration from the translated or source subtitles.
         #[arg(long)]
         dub: bool,
+        /// Separate original vocals and mix the background with the dubbed speech.
+        #[arg(long, requires = "dub")]
+        keep_background: bool,
         /// Voice supported by the speech provider.
         #[arg(long)]
         voice: Option<String>,
@@ -172,6 +175,7 @@ async fn main() -> Result<()> {
             embed,
             caption_source,
             dub,
+            keep_background,
             voice,
             render,
             title,
@@ -204,6 +208,7 @@ async fn main() -> Result<()> {
             request.embed = embed;
             request.caption_source = caption_source;
             request.dub = dub;
+            request.keep_background = keep_background;
             request.voice = optional_text(voice);
             request.layout = render;
             request.title = optional_text(title);
@@ -252,6 +257,7 @@ async fn main() -> Result<()> {
                 crf,
                 font: font.as_deref(),
                 font_size,
+                segment: None,
             };
             if captions
                 .extension()
