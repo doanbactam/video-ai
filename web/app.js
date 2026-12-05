@@ -42,11 +42,14 @@ const state = {
 
 const stages = {
   queued: "Đang chờ đến lượt xử lý.",
-  downloading: "Đang tải video từ YouTube.",
+  downloading: "Đang tải dữ liệu từ nền tảng.",
   extracting: "Đang trích xuất âm thanh.",
   transcribing: "Đang nhận diện lời nói và mốc thời gian.",
   translating: "Đang dịch nội dung phụ đề.",
   subtitles: "Đang xuất phụ đề SRT và VTT.",
+  dubbing: "Đang tạo giọng đọc theo mốc phụ đề.",
+  rendering: "Đang kết xuất video.",
+  clipping: "Đang chọn và cắt đoạn nổi bật.",
   muxing: "Đang gắn phụ đề vào video.",
   done: "Xử lý hoàn tất. Chọn tệp bên dưới để tải xuống.",
   failed: "Tác vụ gặp lỗi.",
@@ -60,6 +63,10 @@ const timingNames = {
   transcribing: "Nhận diện lời nói",
   translating: "Dịch",
   subtitles: "Xuất phụ đề",
+  native_captions: "Tìm phụ đề trên nền tảng",
+  dubbing: "Lồng tiếng",
+  rendering: "Kết xuất video",
+  clipping: "Cắt đoạn nổi bật",
   muxing: "Gắn phụ đề vào video",
 };
 
@@ -86,6 +93,7 @@ function updateForm() {
   const hasCaptions = captionsInput.files.length > 0;
   const working = busy();
   fields.disabled = working;
+  mediaControls.sync(state.mode, onlyDownloading());
   for (const mode of modes) {
     const tab = byId(mode + "-tab");
     byId(mode + "-panel").hidden = state.mode !== mode;
@@ -140,7 +148,7 @@ function showVideoPreview() {
     preview.src = state.previewUrl;
   } else {
     setText(byId("preview-message"), state.mode === "url"
-      ? "Video YouTube sẽ được tải khi bắt đầu xử lý."
+      ? "Video trực tuyến sẽ được tải khi bắt đầu xử lý."
       : "Chọn video cục bộ để xem trước.");
   }
 }
@@ -212,6 +220,12 @@ function viewableArtifacts(job) {
 function artifactTitle(name) {
   if (/^translated\.(srt|vtt)$/i.test(name)) return "Phụ đề đã dịch";
   if (/^source\.(srt|vtt)$/i.test(name)) return "Phụ đề gốc";
+  if (/^bilingual\./.test(name)) return "Phụ đề song ngữ";
+  if (/^portrait\./.test(name)) return "Phụ đề ngắn cho video dọc";
+  if (name === "rendered.mp4") return "Video đã kết xuất";
+  if (name.startsWith("clip-")) return "Đoạn nổi bật";
+  if (name === "dubbed.mp3") return "Giọng lồng theo mốc phụ đề";
+  if (name === "narration.mp3") return "Giọng đọc";
   if (/\.mkv$/i.test(name) && !/^(source|original|video)\./i.test(name)) return "Video kèm phụ đề";
   if (/\.(mp4|mkv|webm|mov|avi)$/i.test(name)) return "Video gốc";
   return name;
@@ -325,7 +339,10 @@ function updateJob(job) {
     const files = viewableArtifacts(job);
     renderArtifacts(files);
     renderTimings(job.timings_ms);
+    const localVideo = state.jobVideo === state.video && state.previewUrl ? state.previewUrl : "";
+    subtitleEditor.updateJob(job, files, localVideo);
     if (job.stage === "done") {
+      if (byId("job-history").open) refreshHistory();
       showPreviewCaptions(files, job.id);
       if (state.mode === "url" && files.some((file) => file.name.startsWith("video."))) {
         setText(byId("preview-message"), "Video đã sẵn sàng trong danh sách tệp xuất.");
@@ -447,6 +464,8 @@ function submitJob(event) {
     if (embed.checked && !embed.disabled) data.append("embed", "true");
     if (captionsInput.files[0]) data.append("captions", captionsInput.files[0]);
   }
+  mediaControls.append(data, state.mode, onlyDownloading());
+  if (!subtitleEditor.allowNewJob()) return;
   state.job = null;
   state.jobVideo = state.mode === "file" ? state.video : null;
   state.previewJob = null;
@@ -455,7 +474,7 @@ function submitJob(event) {
   state.cancelling = false;
   preview.replaceChildren();
   byId("preview-caption").hidden = true;
-  if (state.mode === "url") setText(byId("preview-message"), "Video YouTube sẽ được tải khi bắt đầu xử lý.");
+  if (state.mode === "url") setText(byId("preview-message"), "Video trực tuyến sẽ được tải khi bắt đầu xử lý.");
   storeJob(null);
   renderArtifacts([]);
   renderTimings(null);
@@ -485,6 +504,46 @@ async function cancelJob() {
       state.actionError = error.message;
       renderStatus();
     }
+  }
+}
+
+async function refreshHistory() {
+  const historyStatus = byId("history-status");
+  const historyJobs = byId("history-jobs");
+  setText(historyStatus, "Đang tải lịch sử…");
+  try {
+    const response = await fetch("/api/jobs", { cache: "no-store" });
+    const list = await response.json();
+    if (!response.ok || !Array.isArray(list)) throw new Error("Không đọc được lịch sử.");
+    const date = new Intl.DateTimeFormat("vi", { dateStyle: "short", timeStyle: "short" });
+    const rows = list.filter((job) => validId(job.id)).map((job) => {
+      const row = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "text-button";
+      const names = Array.isArray(job.artifacts) ? job.artifacts : [];
+      const title = job.parent_id ? "Bản phụ đề đã sửa" : artifactTitle(names.find(name => /^video\.|^rendered\.|^narration\./.test(name)) || names[0] || job.id);
+      setText(button, title + " · " + date.format(job.updated_ms || 0));
+      button.addEventListener("click", async () => {
+        if (busy() || !subtitleEditor.allowNewJob()) return;
+        try {
+          const reply = await fetch(jobPath(job.id), { cache: "no-store" });
+          const value = readStatus(await reply.json(), job.id);
+          if (!reply.ok || busy()) return;
+          state.jobVideo = null;
+          storeJob(value.id);
+          updateJob(value);
+        } catch {
+          setText(historyStatus, "Không mở được tác vụ.");
+        }
+      });
+      row.append(button);
+      return row;
+    });
+    historyJobs.replaceChildren(...rows);
+    setText(historyStatus, rows.length ? "" : "Chưa có tác vụ hoàn tất.");
+  } catch (error) {
+    setText(historyStatus, error.message);
   }
 }
 
@@ -557,5 +616,13 @@ preview.addEventListener("error", () => {
 cancelButton.addEventListener("click", cancelJob);
 retryButton.addEventListener("click", refreshStatus);
 form.addEventListener("submit", submitJob);
+byId("job-history").addEventListener("toggle", (event) => {
+  if (event.currentTarget.open) refreshHistory();
+});
+const subtitleEditor = window.createSubtitleEditor((job) => {
+  const next = readStatus(job);
+  storeJob(next.id);
+  updateJob(next);
+});
 updateForm();
 restoreJob();

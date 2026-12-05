@@ -1,0 +1,71 @@
+.writing-header { gap: 32px; }
+.writing-header nav { display: flex; gap: 22px; align-items: center; }
+.writing-header nav a, .writing-actions a { text-decoration: none; color: var(--accent); font-size: 14px; }
+.writing-header nav a:hover, .writing-actions a:hover { text-decoration: underline; }
+.writing-header nav a[aria-current="page"] { color: var(--ink); font-weight: 680; }
+.writing-grid { display: grid; grid-template-columns: minmax(220px, 0.72fr) minmax(0, 2.25fr); align-items: start; gap: 20px; }
+.writing-sidebar { padding: 20px; display: grid; gap: 22px; }
+.writing-sidebar section + section { border-top: 1px solid var(--border); padding-top: 17px; }
+.writing-sidebar h2 { margin: 0 0 9px; font-size: 16px; }
+.writing-sidebar select { width: 100%; }
+.writing-sidebar summary { color: var(--accent); }
+.writing-sidebar details { margin-top: 10px; }
+.writing-sidebar .creation-form { display: grid; gap: 7px; padding-top: 11px; }
+.writing-sidebar .creation-form input, .writing-sidebar .creation-form textarea { width: 100%; }
+.writing-sidebar .creation-form button { justify-self: start; margin-top: 3px; }
+.writing-form-card, .writing-output, .writing-empty { padding: 22px; }
+.writing-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.writing-card-head h2, .writing-empty h2 { font-size: 19px; overflow-wrap: anywhere; }
+.writing-empty p { color: var(--muted); margin-top: 7px; }
+.writing-grid label { display: block; font-size: 14px; font-weight: 670; margin-bottom: 5px; }
+.writing-grid textarea {
+  display: block;
+  resize: vertical;
+  width: 100%;
+  min-height: 74px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #fafbfe;
+  color: var(--ink);
+  font: inherit;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+.writing-grid textarea[readonly] { background: #f5f7fd; }
+.writing-output textarea { line-height: 1.65; min-height: 170px; }
+.writing-fields-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.writing-fields-row input, .writing-fields-row select { width: 100%; }
+.writing-grid summary { cursor: pointer; font-size: 14px; font-weight: 650; }
+.writing-form-card details { margin-top: 14px; }
+.writing-options { padding: 7px 0; }
+.writing-options input[type="file"] { max-width: 100%; font-size: 13px; }
+.writing-options textarea + label { margin-top: 12px; }
+.writing-options p { margin-top: 6px; }
+.writing-source-link { margin-top: 12px; }
+.writing-source-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.writing-source-actions input { flex: 1 1 180px; min-width: 0; }
+.writing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 16px; }
+.writing-actions .primary-button { width: auto; margin-top: 0; padding-inline: 14px; }
+.writing-hint { color: var(--muted); font-size: 13px; }
+.writing-notice { padding: 8px 12px; border-radius: 8px; margin-bottom: 14px; background: var(--accent-pale); color: var(--accent-hover); }
+.writing-notice[data-error="true"] { background: #fff0ef; color: #96231b; }
+.version-list { padding: 0; margin: 0; list-style: none; display: grid; gap: 4px; }
+.version-list button { border: 0; border-radius: 7px; width: 100%; text-align: left; padding: 6px 8px; background: transparent; color: var(--ink); font-size: 13px; }
+.version-list button:hover, .version-list button[aria-current="true"] { background: var(--accent-pale); }
+.version-list button time { display: block; color: var(--muted); font-size: 11px; }
+.printed { max-width: 850px; margin: 28px auto; padding: 0 22px; background: #fff; }
+.printed p { margin: 0.6em 0; white-space: pre-wrap; }
+.printed h1, .printed h2, .printed h3 { margin: 1em 0 0.4em; }
+.printed button { border: 1px solid var(--border); padding: 7px 10px; border-radius: 7px; background: var(--accent-pale); }
+@media print {
+  .printed { margin: 0; padding: 0; }
+  #print-document { display: none; }
+  .printed h1, .printed h2, .printed h3 { break-after: avoid; }
+}
+@media (max-width: 700px) {
+  .writing-grid { grid-template-columns: 1fr; }
+  .writing-header { gap: 16px; }
+  .writing-header nav { gap: 12px; }
+  .writing-header nav a { font-size: 12px; }
+  .writing-main { width: calc(100% - 28px); padding-top: 28px; }
+}

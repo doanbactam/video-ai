@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f9">
+  <title>Soạn thảo · OpenCreator</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/workspace.css">
+  <script defer src="/workspace.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner writing-header">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>OpenCreator</a>
+      <nav aria-label="Công cụ"><a href="/">Video và phụ đề</a><a href="/workspace" aria-current="page">Soạn thảo</a></nav>
+    </div>
+  </header>
+  <main id="writing-workspace" class="writing-main">
+    <div class="intro">
+      <h1>Soạn thảo nội dung</h1>
+      <p>Viết bài, bài đăng và kịch bản bằng tư liệu của bạn. Các phiên bản được lưu trong dự án.</p>
+    </div>
+    <p id="notice" class="writing-notice" role="status" aria-live="polite" hidden></p>
+    <div class="writing-grid">
+      <aside class="card writing-sidebar" aria-label="Dự án và tài liệu">
+        <section>
+          <h2>Dự án</h2>
+          <label class="sr-only" for="project-list">Chọn dự án</label>
+          <select id="project-list"><option value="">Chưa có dự án</option></select>
+          <details id="project-details">
+            <summary>Tạo dự án</summary>
+            <form id="new-project" class="creation-form">
+              <label for="project-title">Tên dự án</label>
+              <input type="text" id="project-title" required maxlength="80" autocomplete="off" placeholder="Ví dụ Đăng bài tháng 12">
+              <label for="project-notes">Ghi chú chung</label>
+              <textarea id="project-notes" rows="3" maxlength="1000" placeholder="Độc giả, giọng văn hoặc yêu cầu của dự án"></textarea>
+              <button class="button-outline" type="submit">Tạo dự án</button>
+            </form>
+          </details>
+        </section>
+        <section>
+          <h2>Tài liệu</h2>
+          <label class="sr-only" for="document-list">Chọn tài liệu</label>
+          <select id="document-list" disabled><option value="">Chưa có tài liệu</option></select>
+          <details id="document-details" hidden>
+            <summary>Tạo tài liệu</summary>
+            <form id="new-document" class="creation-form">
+              <label for="document-title">Tên tài liệu</label>
+              <input type="text" id="document-title" required maxlength="80" autocomplete="off">
+              <label for="document-kind">Loại tài liệu</label>
+              <select id="document-kind">
+                <option value="article">Bài viết</option>
+                <option value="post">Bài đăng</option>
+                <option value="script">Kịch bản video ngắn</option>
+                <option value="assistant">Hội thoại trợ lý</option>
+              </select>
+              <button class="button-outline" type="submit">Tạo tài liệu</button>
+            </form>
+          </details>
+        </section>
+        <section id="history-section" hidden>
+          <h2>Phiên bản</h2>
+          <ol id="version-list" class="version-list"></ol>
+          <p id="no-versions" class="writing-hint">Chưa có phiên bản đã lưu.</p>
+        </section>
+      </aside>
+      <section class="workbench writing-tools" aria-label="Bàn soạn thảo">
+        <div class="card writing-empty" id="writing-empty">
+          <h2>Bắt đầu từ một dự án</h2>
+          <p>Tạo dự án và tài liệu để mở bàn soạn thảo.</p>
+        </div>
+        <div class="card writing-form-card" id="writing-fields" hidden>
+          <div class="writing-card-head"><h2 id="active-document"></h2><span id="active-kind" class="writing-hint"></span></div>
+          <form id="generate-writing">
+            <label for="writing-prompt">Yêu cầu</label>
+            <textarea id="writing-prompt" rows="4" maxlength="4000" required placeholder="Nhập chủ đề và điều bạn muốn viết"></textarea>
+            <div class="writing-fields-row">
+              <div><label for="writing-template">Mẫu</label><select id="writing-template"></select></div>
+              <div><label for="writing-stage">Bước</label><select id="writing-stage"></select></div>
+            </div>
+            <details>
+              <summary>Tùy chỉnh độc giả, giọng văn và độ dài</summary>
+              <div class="writing-fields-row writing-options">
+                <div><label for="writing-language">Ngôn ngữ</label><input type="text" id="writing-language" maxlength="120" placeholder="Theo yêu cầu"></div>
+                <div><label for="writing-audience">Độc giả</label><input type="text" id="writing-audience" maxlength="120"></div>
+                <div><label for="writing-platform">Nền tảng</label><input type="text" id="writing-platform" maxlength="120" placeholder="Ví dụ Xiaohongshu"></div>
+                <div><label for="writing-tone">Giọng văn</label><input type="text" id="writing-tone" maxlength="120" placeholder="Ví dụ trực tiếp, gần gũi"></div>
+                <div><label for="writing-length">Độ dài hoặc thời lượng</label><input type="text" id="writing-length" maxlength="120" placeholder="Ví dụ 600 từ hoặc 60 giây"></div>
+              </div>
+            </details>
+            <details id="writing-source-panel">
+              <summary>Thêm tư liệu</summary>
+              <div class="writing-options">
+                <label for="writing-source">Văn bản tham khảo</label>
+                <textarea id="writing-source" rows="4" placeholder="Dán ghi chép, trích đoạn hoặc lời thoại"></textarea>
+                <label for="import-source">Nhập tệp</label>
+                <input id="import-source" type="file" accept=".txt,.md,.csv,.json,.srt,.vtt,.pdf,.docx">
+                <p class="writing-hint">PDF, DOCX, TXT, Markdown và phụ đề. Tối đa 8 MB mỗi tệp.</p>
+                <label class="writing-source-link" for="import-video-url">Phụ đề từ video công khai</label>
+                <div class="writing-source-actions">
+                  <input id="import-video-url" type="text" inputmode="url" placeholder="Dán liên kết video">
+                  <button class="button-outline" id="import-video" type="button">Đọc phụ đề</button>
+                </div>
+              </div>
+            </details>
+            <div class="writing-actions">
+              <button type="submit" id="generate-button" class="primary-button">Tạo nội dung</button>
+              <button type="button" id="cancel-writing" class="button-outline" hidden>Hủy</button>
+            </div>
+          </form>
+        </div>
+        <div class="card writing-output" id="writing-output-pane" hidden>
+          <div class="writing-card-head"><h2>Kết quả</h2><span id="version-name" class="writing-hint"></span></div>
+          <label for="writing-output" class="sr-only">Nội dung có thể chỉnh sửa</label>
+          <textarea id="writing-output" rows="12" placeholder="Chỉnh bản nháp hoặc tự viết nội dung"></textarea>
+          <div class="writing-actions">
+            <button id="save-writing" type="button" class="button-outline">Lưu phiên bản</button>
+            <button id="copy-writing" type="button" class="button-outline">Sao chép</button>
+            <a id="export-markdown" hidden>Markdown</a>
+            <a id="export-html" hidden>HTML</a>
+            <a id="export-print" target="_blank" rel="noopener" hidden>In / PDF</a>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,65 +1,85 @@
 # OpenCreator Rust
 
-Ứng dụng dòng lệnh và web tiếng Việt để tải video YouTube, nhận dạng lời nói, dịch và xuất phụ đề. Có thể dùng video cục bộ hoặc nhập tệp SRT/WebVTT để bỏ qua bước nhận dạng. Giao diện cho phép theo dõi, hủy tác vụ và tải kết quả.
+Ứng dụng Web và CLI để tải video, chép lời, biên tập và dịch phụ đề, lồng tiếng, kết xuất từ video nguồn và soạn thảo theo dự án. Bản viết lại dùng giấy phép Apache-2.0 và đối chiếu OpenCreator tại commit `c3987c1c274a248f9df49d2b281648c6a0504d67`. [OpenCreator upstream](https://github.com/krillinai/OpenCreator)
 
-Bản viết lại tham chiếu OpenCreator tại commit `c3987c1c274a248f9df49d2b281648c6a0504d67` và dùng giấy phép Apache-2.0. Phạm vi tập trung vào tải YouTube và xử lý phụ đề. [OpenCreator](https://github.com/krillinai/OpenCreator)
+[Ma trận chức năng và kết quả benchmark](docs/PARITY.md)
 
-## Cài đặt và chạy
+## Cài đặt
 
-Cần Rust stable và Cargo để build. Cài FFmpeg có `libmp3lame` để trích âm thanh và gắn phụ đề. Với YouTube, cài bản `yt-dlp[default]` hiện hành và Node.js hỗ trợ bởi yt-dlp. Các chương trình này cần có trên `PATH`.
+Cần Rust stable và Cargo để build. FFmpeg cần các bộ mã hóa `libmp3lame`, `libx264` và bộ lọc `ass`, `drawtext`. Các luồng kết xuất, cắt clip và dạng sóng cũng dùng `ffprobe`. Tải nguồn trực tuyến dùng bản `yt-dlp[default]` hiện hành và JavaScript runtime được yt-dlp hỗ trợ. Các chương trình này cần có trên `PATH`.
 
 ```sh
 cargo build --release --locked
 ./target/release/opencreator serve
 ```
 
-Mở `http://127.0.0.1:3000/`. Máy chủ mặc định chỉ lắng nghe trên loopback, chạy tối đa hai tác vụ đồng thời và giới hạn mỗi video tải lên ở 1 GiB. Thành phẩm đã hoàn tất được lưu trong `opencreator-data` hoặc thư mục truyền qua `--data`. Dùng `--help` cho các tùy chọn máy chủ.
+Mở `http://127.0.0.1:3000/`. Máy chủ lắng nghe trên loopback theo mặc định, cho phép tối đa hai tác vụ đồng thời và giới hạn tệp video tải lên 1 GiB. Tác vụ hoàn tất và tài liệu viết được lưu trong `opencreator-data` hoặc thư mục truyền qua `--data`. Không gian viết nằm tại `/workspace`. Nhập PDF/DOCX có thể cần `pdftotext` và `pandoc`. Lưu PDF qua chức năng in của trình duyệt.
 
-## Nhà cung cấp nhận dạng và dịch
+## Luồng xử lý video
 
-Các biến môi trường sau được đọc khi chạy. URL phải bao gồm tiền tố API của nhà cung cấp, thường là `/v1`.
-
-| Biến | Mặc định hoặc tác dụng |
-| --- | --- |
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` |
-| `OPENAI_API_KEY` | Khóa dùng chung |
-| `ASR_BASE_URL`, `ASR_API_KEY` | Địa chỉ và khóa riêng cho nhận dạng |
-| `ASR_MODEL` | `whisper-1`, cần trả timestamp theo định dạng `verbose_json` |
-| `ASR_CONCURRENCY`, `ASR_TIMEOUT_SECS` | 2 yêu cầu đồng thời, 600 giây mỗi yêu cầu |
-| `TRANSLATION_BASE_URL`, `TRANSLATION_API_KEY` | Địa chỉ và khóa riêng cho dịch |
-| `TRANSLATION_MODEL` | `gpt-4o-mini`, cần hỗ trợ Chat Completions |
-| `TRANSLATION_CONCURRENCY`, `TRANSLATION_TIMEOUT_SECS` | 4 yêu cầu đồng thời, 90 giây mỗi yêu cầu |
-
-Tải video và đổi định dạng phụ đề có sẵn dùng được mà không cần cấu hình dịch vụ. Nhận dạng dùng API `/audio/transcriptions`. Dịch dùng API `/chat/completions`. Máy chủ tương thích cục bộ có thể cấu hình khóa riêng rỗng nếu không cần token.
-
-## Dòng lệnh
+Bộ tải hỗ trợ liên kết đơn từ YouTube, Bilibili, X, TikTok, Instagram, Douyin, Facebook, Xiaohongshu, Pinterest và Reddit. Khả năng tải phụ thuộc quyền truy cập của từng nền tảng và phiên bản extractor. Chế độ phân tích trả ID tùy chọn tải video, âm thanh hoặc phụ đề. Có thể cấu hình tệp cookie Netscape của tài khoản do mình quản lý qua `OPENCREATOR_YTDLP_COOKIES_<PLATFORM>`, ví dụ `OPENCREATOR_YTDLP_COOKIES_BILIBILI`.
 
 ```sh
-# Tải video YouTube mẫu
+# Xem các định dạng tải
+./target/release/opencreator inspect --input 'https://www.youtube.com/watch?v=g-bepPPPNE8'
+
+# Tải video hoặc chỉ định ID định dạng từ bảng phân tích
 ./target/release/opencreator download \
   --input 'https://www.youtube.com/watch?v=g-bepPPPNE8' --output output/download
 
-# Nhận dạng, dịch và gắn phụ đề có thể bật tắt
+# Ưu tiên phụ đề nền tảng, dịch, lồng tiếng và kết xuất dọc
 ./target/release/opencreator run \
   --input 'https://www.youtube.com/watch?v=g-bepPPPNE8' \
-  --target Vietnamese --embed --output output/sample
+  --target Vietnamese --dub --render vertical --title 'Tiêu đề' --output output/sample
 
-# Dùng video và phụ đề cục bộ
-./target/release/opencreator run \
-  --input video.mp4 --captions input.srt --target Vietnamese \
-  --embed --output output/local
+# Nhập phụ đề có sẵn và dùng track phụ đề có thể bật tắt
+./target/release/opencreator run --input video.mp4 --captions input.srt \
+  --target Vietnamese --embed --output output/local
 
-# Chỉ chuyển định dạng hoặc dịch một tệp phụ đề
+# Nhập phụ đề độc lập, xuất SRT và WebVTT gốc
 ./target/release/opencreator run --captions input.vtt --output output/captions
+
+# Kết xuất lại với cấu hình mã hóa nhanh
+./target/release/opencreator render --input video.mp4 --captions input.srt \
+  --preset very-fast --crf 22 --output output/horizontal.mp4
+
+# Tìm hai đoạn nổi bật và cắt từ video nguồn
+./target/release/opencreator run --input video.mp4 --captions input.srt \
+  --clips 2 --min-clip-seconds 30 --max-clip-seconds 90 --output output/highlights
+
+# Giọng đọc độc lập
+./target/release/opencreator tts --text 'Xin chào' --voice marin --speed 1.1 \
+  --instructions 'Đọc rõ, nhịp tự nhiên.' --output output/narration.mp3
 ```
 
-`--source` nhận mã ngôn ngữ ISO 639-1 gồm hai chữ cái, ví dụ `en`. Nếu bỏ qua, dịch vụ nhận dạng sẽ tự nhận diện. Đầu ra luôn có `source.srt` và `source.vtt` khi tạo phụ đề. Khi dùng `--target`, có thêm `translated.srt` và `translated.vtt`. `--embed` xuất `subtitled.mkv` với một track phụ đề, ưu tiên bản dịch khi có, và giữ nguyên codec của video và âm thanh. Chế độ YouTube xuất kèm `video.<ext>`. CLI in JSON chứa danh sách tệp và thời gian từng bước.
+`--caption-source auto` dùng phụ đề đúng ngôn ngữ từ nền tảng khi có, sau đó dùng nhận dạng. `--caption-source whisper` buộc nhận dạng. `--caption-source platform` yêu cầu phụ đề nền tảng. Có thể chọn `--source` theo mã ngôn ngữ. Khi dịch, kết quả gồm phụ đề nguồn, phụ đề đích, song ngữ và phiên bản ngắn cho video dọc. Chỉnh sửa cue trên web tạo phiên bản mới và giữ các tệp đã xuất trước đó. Chế độ lồng tiếng lưu MP3 riêng. Kết xuất dọc gộp căn khung và in phụ đề trong một lượt mã hóa.
+
+## Dịch vụ AI
+
+Các API có thể trỏ đến dịch vụ tương thích OpenAI. URL thường cần tiền tố `/v1`. Mỗi nhóm có thể ghi đè URL và khóa bằng biến `<NHÓM>_BASE_URL` và `<NHÓM>_API_KEY`. Nếu bỏ qua, ứng dụng dùng `OPENAI_BASE_URL` và `OPENAI_API_KEY`. Chế độ tải thuần, phân tích nguồn, chỉnh cue, đổi định dạng và kết xuất từ phụ đề có sẵn không cần dịch vụ AI.
+
+| Nhóm | Giao diện và cấu hình chính |
+| --- | --- |
+| `ASR` | API Audio Transcriptions, mặc định `whisper-1`. Cần trả timestamp theo định dạng `verbose_json` |
+| `TRANSLATION` | Chat Completions, mặc định `gpt-4o-mini`. Dịch theo lô giữ thứ tự và timestamp |
+| `TTS` | Audio Speech, mặc định `gpt-4o-mini-tts` và giọng `marin`. Có `TTS_VOICE`, `TTS_SPEED`, `TTS_INSTRUCTIONS` |
+| `CLIP` | Chat Completions, mặc định `gpt-4o-mini`. Chọn đoạn hoàn chỉnh dựa trên transcript |
+| `WRITING` | Chat Completions streaming, mặc định `gpt-4o-mini`. Dùng cho mẫu bài viết, bài đăng, kịch bản và trợ lý viết |
+
+Nhận dạng cục bộ có thể chạy Whisper.cpp mà không cần khóa AI.
+
+```sh
+export ASR_ENGINE=whisper-cli
+export ASR_WHISPER_MODEL=/path/to/ggml-tiny.bin
+export ASR_WHISPER_BIN=/path/to/whisper-cli
+./target/release/opencreator serve
+```
+
+Giữ ngôn ngữ gốc để xuất transcript mà không gọi dịch vụ dịch.
 
 ## Benchmark
 
-Pipeline nén âm thanh mono 16 kHz trước khi gửi, chia các bản ghi trên khoảng 10 phút để nhận dạng song song có giới hạn và dịch phụ đề theo lô. Thời điểm kết thúc một đoạn âm thanh có thể rơi giữa từ. Bước gắn phụ đề chép luồng video và âm thanh sang MKV nên tránh mã hóa lại.
-
-Chạy benchmark bằng Python 3. `--baseline-cwd` trỏ đến thư mục chứa `config/config.toml` của CLI Go upstream. Cấu hình cùng máy, video, nhà cung cấp và mô hình cho cả hai bản. Benchmark báo thời gian lượt đầu và trung vị các lượt lặp trên các thư mục đầu ra mới. Đối chiếu số cue, thời lượng phủ và chất lượng bản dịch trước khi kết luận tốc độ.
+Dùng cùng video, nhà cung cấp, mô hình, font và cấu hình codec khi so sánh. Chọn `--render horizontal` hoặc `--render vertical` để đo riêng kết xuất. `--source-only` đo đường đi nhận dạng và xuất phụ đề gốc. Driver ghi lại thông tin stream và hash khung hình của đầu ra kết xuất.
 
 ```sh
 python3 scripts/benchmark.py \
@@ -68,4 +88,4 @@ python3 scripts/benchmark.py \
   --target vi --runs 4
 ```
 
-Thử nghiệm cục bộ với SRT hai câu và dịch vụ mô phỏng cho kết quả trung vị 6,431 ms ở Rust và 13,674 ms ở Go. Hai bản cho cùng nội dung tiếng Việt và timestamp. Bản Go còn xuất thêm phụ đề song ngữ và phụ đề rút gọn. Phép đo này chỉ áp dụng cho nhập và dịch SRT trong môi trường thử nghiệm. Video mẫu trả về HTTP 403 ở proxy Cloud trước bước nhận dạng, nên chưa có số đo tải, nhận dạng và dịch đầu-cuối để kiểm chứng mục tiêu 20×.
+Kết quả hiện tại gồm phép đo đầu ra khớp hoàn toàn ở kết xuất ngang, kết xuất dọc một lượt với đặc tính stream tương đương, và các kịch bản phụ đề sử dụng dịch vụ mô phỏng. Mục tiêu 20× đầu-cuối trên video mẫu vẫn đang chờ xác minh vì proxy Cloud trả HTTP 403 khi tải. Bảng đối chiếu ghi cụ thể những phần đã triển khai, phần mới đạt một phần và các kiểm thử còn thiếu. [Ma trận chức năng và kết quả benchmark](docs/PARITY.md)

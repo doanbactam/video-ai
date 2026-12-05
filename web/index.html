@@ -6,6 +6,10 @@
   <meta name="theme-color" content="#f5f6f9">
   <title>OpenCreator · Dịch video và phụ đề</title>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/editor.css">
+  <script src="/editor.js" defer></script>
+  <script src="/languages.js" defer></script>
+  <script src="/media-controls.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -15,12 +19,16 @@
         <span class="brand-mark" aria-hidden="true"></span>
         <span>OpenCreator</span>
       </a>
+      <nav class="primary-nav" aria-label="Công cụ">
+        <a href="#speech-card">Giọng đọc</a>
+        <a href="/workspace">Không gian viết</a>
+      </nav>
     </div>
   </header>
   <main>
     <div class="intro">
       <h1>Dịch video và phụ đề</h1>
-      <p>Tải video từ YouTube hoặc chọn tệp có sẵn để tạo phụ đề và dịch sang ngôn ngữ bạn chọn.</p>
+      <p>Tải từ các nền tảng video hoặc chọn tệp cục bộ để tạo phụ đề, dịch và lồng tiếng.</p>
     </div>
     <div class="workspace">
       <section class="card settings" aria-labelledby="settings-title">
@@ -32,7 +40,7 @@
             <legend class="sr-only">Nguồn video và tùy chọn phụ đề</legend>
             <div class="source-tabs" role="tablist" aria-label="Nguồn video">
               <button id="url-tab" type="button" role="tab" aria-selected="true" aria-controls="url-panel">
-                <span class="play-icon" aria-hidden="true"></span> YouTube
+                <span class="play-icon" aria-hidden="true"></span> Liên kết
               </button>
               <button id="file-tab" type="button" role="tab" aria-selected="false" aria-controls="file-panel" tabindex="-1">
                 <span aria-hidden="true">↑</span> Tệp video
@@ -49,8 +57,16 @@
               </div>
               <label class="check-row compact">
                 <input id="download-only" name="download_only" type="checkbox" value="true">
-                Chỉ tải xuống video
+                Chỉ tải xuống
               </label>
+              <div id="download-options" hidden>
+                <button type="button" class="button-outline" id="inspect-media">Xem định dạng khả dụng</button>
+                <p class="hint" id="inspect-status" role="status"></p>
+                <label for="download-option">Định dạng tải xuống</label>
+                <select id="download-option" aria-describedby="inspect-status">
+                  <option value="">Video · tự động</option>
+                </select>
+              </div>
             </div>
             <div class="source-panel" id="file-panel" role="tabpanel" aria-labelledby="file-tab" hidden>
               <label class="drop-zone" id="drop-zone" for="video-file">
@@ -84,7 +100,7 @@
                     <option value="custom">Ngôn ngữ khác…</option>
                     <option value="">Giữ ngôn ngữ gốc</option>
                   </select>
-                  <input id="target-custom" type="text" maxlength="64" placeholder="Ví dụ Tiếng Ý" aria-label="Tên ngôn ngữ bản dịch" hidden disabled>
+                  <input id="target-custom" type="text" maxlength="80" placeholder="Ví dụ Tiếng Ý" aria-label="Tên ngôn ngữ bản dịch" hidden disabled>
                 </div>
                 <div id="source-language">
                   <label for="source">Ngôn ngữ gốc</label>
@@ -103,7 +119,7 @@
                     <option value="th">Tiếng Thái</option>
                     <option value="custom">Ngôn ngữ khác…</option>
                   </select>
-                  <input id="source-custom" type="text" maxlength="2" pattern="[A-Za-z]{2}" placeholder="Ví dụ it" aria-label="Mã ngôn ngữ gốc gồm hai chữ cái" autocomplete="off" hidden disabled>
+                  <input id="source-custom" type="text" maxlength="12" pattern="[A-Za-z0-9-]{1,12}" placeholder="Ví dụ it" aria-label="Mã ngôn ngữ gốc" autocomplete="off" hidden disabled>
                 </div>
               </div>
               <p class="hint" id="source-hint" hidden>Dùng thời gian và nội dung từ tệp phụ đề đã chọn.</p>
@@ -118,6 +134,48 @@
                 </div>
                 <p class="hint" id="caption-hint">Tối đa 2 MiB. Dùng tệp này để bỏ qua bước nhận diện lời nói.</p>
               </div>
+              <label class="check-row" id="native-captions-row">
+                <input type="checkbox" id="native-captions" checked>
+                Ưu tiên phụ đề từ nền tảng
+              </label>
+              <details class="media-advanced">
+                <summary>Lồng tiếng và kết xuất</summary>
+                <label class="check-row">
+                  <input type="checkbox" id="dub-video">
+                  Tạo giọng đọc theo mốc phụ đề
+                </label>
+                <div id="dub-voice-row" hidden>
+                  <label for="dub-voice">Tên hoặc ID giọng</label>
+                  <input type="text" id="dub-voice" list="speech-voices" maxlength="100" placeholder="Giọng mặc định">
+                </div>
+                <div id="render-layout-row">
+                  <label for="render-layout">Video có phụ đề in sẵn</label>
+                  <select id="render-layout">
+                    <option value="">Không kết xuất</option>
+                    <option value="horizontal">Video ngang · MP4</option>
+                    <option value="vertical">Video dọc · MP4</option>
+                  </select>
+                </div>
+                <div id="render-title-row" hidden>
+                  <label for="render-title">Tiêu đề video dọc</label>
+                  <input type="text" id="render-title" maxlength="150">
+                </div>
+              </details>
+              <details class="media-advanced" id="clip-settings">
+                <summary>Cắt đoạn nổi bật</summary>
+                <label class="check-row"><input type="checkbox" id="clip-enable"> Chọn đoạn dựa trên lời thoại</label>
+                <div class="language-row" id="clip-options" hidden>
+                  <label>Số đoạn tối đa
+                    <input type="number" id="clip-count" min="1" max="20" value="3">
+                  </label>
+                  <label>Từ (giây)
+                    <input type="number" id="clip-min" min="15" max="180" value="90">
+                  </label>
+                  <label>Đến (giây)
+                    <input type="number" id="clip-max" min="15" max="180" value="180">
+                  </label>
+                </div>
+              </details>
               <label id="embed-row" class="check-row">
                 <input id="embed" name="embed" type="checkbox" value="true" aria-describedby="embed-hint">
                 <span>Gắn phụ đề vào video <span class="hint" id="embed-hint">Xuất MKV với phụ đề có thể bật hoặc tắt.</span></span>
@@ -138,7 +196,7 @@
           <div class="preview-screen">
             <div class="preview-empty" id="preview-empty">
               <div class="preview-mark" aria-hidden="true"><span class="play-icon"></span></div>
-              <p id="preview-message">Video YouTube sẽ được tải khi bắt đầu xử lý.</p>
+              <p id="preview-message">Video trực tuyến sẽ được tải khi bắt đầu xử lý.</p>
             </div>
             <video id="preview-video" controls preload="metadata" playsinline aria-label="Xem trước video" hidden></video>
           </div>
@@ -156,9 +214,15 @@
             <div class="job-actions">
               <button class="button-outline" id="cancel-job" type="button" hidden>Hủy tác vụ</button>
               <button class="button-outline" id="retry-status" type="button" hidden>Kiểm tra lại</button>
+              <button class="button-outline" id="open-subtitle-editor" type="button" aria-controls="subtitle-editor" hidden>Biên tập phụ đề</button>
             </div>
             <p class="message error" id="job-error" role="alert" hidden></p>
             <ul class="artifacts" id="artifacts" aria-label="Tệp có thể tải xuống" hidden></ul>
+            <details id="job-history">
+              <summary>Tác vụ gần đây</summary>
+              <p id="history-status" class="hint" role="status"></p>
+              <ul id="history-jobs" class="history-jobs"></ul>
+            </details>
             <details id="timings" hidden>
               <summary>Thời gian xử lý</summary>
               <dl id="timing-values"></dl>
@@ -167,6 +231,104 @@
         </section>
       </div>
     </div>
+    <section class="card subtitle-editor" id="subtitle-editor" aria-labelledby="subtitle-editor-title" hidden>
+      <div class="editor-heading">
+        <div>
+          <h2 id="subtitle-editor-title" tabindex="-1">Biên tập phụ đề</h2>
+          <p class="hint" id="editor-status" aria-live="polite"></p>
+        </div>
+        <div class="editor-actions">
+          <label for="editor-version" class="sr-only">Phiên bản phụ đề</label>
+          <select id="editor-version" aria-label="Phiên bản phụ đề"></select>
+          <button id="editor-save" class="primary-button" type="button">Lưu phiên bản mới</button>
+          <button id="editor-close" class="button-outline" type="button">Về kết quả</button>
+        </div>
+      </div>
+      <p id="editor-error" class="message error" role="alert" hidden></p>
+      <div id="editor-content" class="editor-layout" hidden>
+        <aside id="editor-preview" class="editor-preview" aria-label="Xem trước phụ đề">
+          <div class="editor-video-wrap">
+            <div class="editor-video-empty" id="editor-video-empty">
+              <button id="editor-load-video" class="button-outline" type="button">Mở video xem trước</button>
+            </div>
+            <video id="editor-video" controls preload="metadata" playsinline aria-label="Xem trước video để biên tập" hidden></video>
+            <p id="editor-live-caption" class="editor-live-caption" aria-hidden="true" hidden></p>
+          </div>
+          <div class="editor-video-options">
+            <label for="editor-preview-language">Hiển thị</label>
+            <select id="editor-preview-language">
+              <option value="translated">Bản dịch</option>
+              <option value="source">Bản gốc</option>
+              <option value="both">Song ngữ</option>
+            </select>
+          </div>
+          <div id="editor-waveform" class="editor-waveform" hidden>
+            <canvas id="editor-peaks" role="img" aria-label="Dạng sóng âm thanh"></canvas>
+            <label for="editor-playhead" class="sr-only">Vị trí phát trong video</label>
+            <input id="editor-playhead" type="range" min="0" max="1000" value="0">
+          </div>
+          <p id="editor-video-error" class="hint" hidden>Trình duyệt không phát được video này. Bạn vẫn có thể sửa và lưu phụ đề.</p>
+        </aside>
+        <div class="editor-track">
+          <div class="editor-navigation">
+            <div class="editor-actions">
+              <button class="button-outline" id="editor-undo" type="button">Hoàn tác</button>
+              <button class="button-outline" id="editor-redo" type="button">Làm lại</button>
+            </div>
+            <div class="editor-actions editor-pages">
+              <button class="button-outline" id="editor-previous" type="button">Trước</button>
+              <span id="editor-page" class="hint" aria-live="polite"></span>
+              <button class="button-outline" id="editor-next" type="button">Sau</button>
+            </div>
+          </div>
+          <details class="editor-finder" id="editor-finder">
+            <summary>Tìm và thay thế</summary>
+            <div class="editor-find-fields">
+              <label>Tìm <input type="text" id="editor-search" autocomplete="off"></label>
+              <label>Thay bằng <input type="text" id="editor-replacement" autocomplete="off"></label>
+              <label>Phạm vi
+                <select id="editor-search-scope">
+                  <option value="both">Cả hai bản</option>
+                  <option value="source">Bản gốc</option>
+                  <option value="translated">Bản dịch</option>
+                </select>
+              </label>
+            </div>
+            <div class="editor-actions editor-find-actions">
+              <label class="check-row"><input type="checkbox" id="editor-match-case"> Phân biệt hoa thường</label>
+              <button class="button-outline" id="editor-find-next" type="button">Tìm tiếp</button>
+              <button class="button-outline" id="editor-replace-all" type="button">Thay tất cả</button>
+            </div>
+            <p class="hint" id="editor-search-status" role="status"></p>
+          </details>
+          <ol class="editor-cues" id="editor-cues" aria-label="Các câu phụ đề"></ol>
+        </div>
+      </div>
+    </section>
+    <section class="card speech-card" id="speech-card" aria-labelledby="speech-title">
+      <div class="section-head"><h2 id="speech-title">Chuyển văn bản thành giọng đọc</h2></div>
+      <form id="speech-form">
+        <label for="speech-text">Văn bản</label>
+        <textarea id="speech-text" rows="4" maxlength="4096" required></textarea>
+        <label for="speech-voice">Tên hoặc ID giọng</label>
+        <input id="speech-voice" type="text" list="speech-voices" maxlength="100" placeholder="Giọng mặc định">
+        <datalist id="speech-voices">
+          <option>alloy</option><option>ash</option><option>ballad</option><option>cedar</option>
+          <option>coral</option><option>echo</option><option>fable</option><option>marin</option>
+          <option>nova</option><option>onyx</option><option>sage</option><option>shimmer</option><option>verse</option>
+        </datalist>
+        <div class="language-row">
+          <div><label for="speech-speed">Tốc độ</label><input id="speech-speed" type="number" min="0.25" max="4" step="0.05" value="1"></div>
+          <div><label for="speech-instructions">Cách đọc</label><input id="speech-instructions" type="text" maxlength="500" placeholder="Ví dụ bình tĩnh, ngắt câu rõ"></div>
+        </div>
+        <button class="button-outline" id="speech-submit" type="submit">Tạo giọng đọc</button>
+        <p class="hint" id="speech-status" role="status"></p>
+        <div id="speech-result" hidden>
+          <audio id="speech-preview" controls preload="metadata"></audio>
+          <a id="speech-download" class="text-button" download="narration.mp3">Tải MP3</a>
+        </div>
+      </form>
+    </section>
   </main>
 </body>
 </html>

@@ -7,7 +7,13 @@ use tempfile::{Builder, TempPath};
 use tokio::process::Command;
 use url::Url;
 
-const YOUTUBE_FORMAT: &str = "bv[height<=1080][vcodec^=avc1]+ba[ext=m4a]/b[height<=1080][vcodec^=avc1][acodec^=mp4a]/bv[height<=1080]+ba/b[height<=1080]";
+#[path = "downloader.rs"]
+mod downloader;
+pub use downloader::{
+    DownloadProbe, download, download_from_probe, download_selected, download_with_captions,
+    normalize_video_url, preferred_captions, probe,
+};
+
 const VIDEO_DEMUXERS: &str = "mov,matroska,webm,avi,mpegts,mpeg,flv,ogg";
 
 pub fn normalize_youtube_url(raw: &str) -> Result<String> {
@@ -46,81 +52,29 @@ pub fn normalize_youtube_url(raw: &str) -> Result<String> {
     Ok(format!("https://www.youtube.com/watch?v={video_id}"))
 }
 
-pub async fn download(url: &str, dir: &Path) -> Result<PathBuf> {
-    let url = normalize_youtube_url(url)?;
-    let dir = tokio::fs::canonicalize(dir)
-        .await
-        .context("Resolve the download directory")?;
-    let mut command = Command::new("yt-dlp");
-    command
-        .args([
-            "--ignore-config",
-            "--no-playlist",
-            "--no-progress",
-            "--no-simulate",
-            "--no-overwrites",
-            "--js-runtimes",
-            "node",
-            "--socket-timeout",
-            "30",
-            "--concurrent-fragments",
-            "4",
-            "--format",
-            YOUTUBE_FORMAT,
-            "--merge-output-format",
-            "mp4/mkv",
-            "--print",
-            "after_move:filepath",
-            "--output",
-            "source.%(ext)s",
-            "--paths",
-        ])
-        .arg(&dir)
-        .arg("--")
-        .arg(url);
-
-    let output = run(command, "yt-dlp", "Download the YouTube video").await?;
-    let stdout = std::str::from_utf8(&output.stdout).context("Read the download result")?;
-    let path = stdout
-        .lines()
-        .last()
-        .filter(|line| !line.is_empty())
-        .context("yt-dlp did not report a downloaded video")?;
-    let path = tokio::fs::canonicalize(dir.join(path))
-        .await
-        .context("Locate the downloaded video")?;
-    ensure!(
-        path.parent() == Some(dir.as_path()) && path.is_file(),
-        "yt-dlp reported a file outside the download directory"
-    );
-    Ok(path)
-}
-
 pub async fn extract_audio(input: &Path, output: &Path) -> Result<()> {
     let output = absolute(output).context("Resolve the audio output path")?;
     let staged = stage_output(&output)?;
     let mut command = ffmpeg();
     video_input(&mut command, input)?;
-    command
-        .args([
-            "-map",
-            "0:a:0",
-            "-af",
-            // Keep transcript timestamps aligned when the audio starts after the video.
-            "aresample=async=1:first_pts=0",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-c:a",
-            "libmp3lame",
-            "-b:a",
-            "48k",
-            "-f",
-            "mp3",
-        ])
-        .arg(&staged);
-    run(command, "ffmpeg", "Extract MP3 audio").await?;
+    command.args([
+        "-map",
+        "0:a:0",
+        "-af",
+        // Keep transcript timestamps aligned when the audio starts after the video.
+        "aresample=async=1:first_pts=0",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+    ]);
+    if output.extension().is_some_and(|ext| ext == "wav") {
+        command.args(["-c:a", "pcm_s16le", "-f", "wav"]);
+    } else {
+        command.args(["-c:a", "libmp3lame", "-b:a", "48k", "-f", "mp3"]);
+    }
+    command.arg(&staged);
+    run(command, "ffmpeg", "Extract speech audio").await?;
     publish(staged, &output)
 }
 

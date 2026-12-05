@@ -439,3 +439,37 @@ details dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
   .artifacts { grid-template-columns: minmax(0, 1fr); }
   .section-head { gap: 7px; }
 }
+
+.primary-nav {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-left: auto;
+  font-size: .9rem;
+}
+
+.primary-nav a { color: inherit; }
+#download-options, .media-advanced, .speech-card { margin-top: 16px; }
+#download-options select, #render-layout, #render-title, #dub-voice { width: 100%; }
+.media-advanced summary { cursor: pointer; font-weight: 600; }
+.media-advanced > div { margin: 12px 0; }
+.speech-card form { display: grid; gap: 10px; padding: 0 22px 22px; }
+.speech-card textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 10px;
+  border: 1px solid #b6bfcd;
+  border-radius: 8px;
+  font: inherit;
+}
+.speech-card button { justify-self: start; }
+#speech-result audio { max-width: 100%; vertical-align: middle; }
+
+.history-jobs {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+.history-jobs button { text-align: start; }

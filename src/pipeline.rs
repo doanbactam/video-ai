@@ -1,14 +1,20 @@
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     time::Instant,
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
+use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
-use tokio::fs;
-use tokio::io::AsyncReadExt;
+use tokio::{fs, io::AsyncReadExt};
 
-use crate::{media, provider::Provider, subtitle};
+use crate::{
+    clips, dubbing, media,
+    provider::Provider,
+    render::{self, Layout},
+    subtitle::{self, Cue},
+};
 
 pub const SAMPLE: &str = "https://www.youtube.com/watch?v=g-bepPPPNE8";
 pub const CAPTIONS_LIMIT: usize = 2 * 1024 * 1024;
@@ -22,7 +28,10 @@ pub enum Stage {
     Transcribing,
     Translating,
     Subtitles,
+    Dubbing,
     Muxing,
+    Rendering,
+    Clipping,
     Done,
     Failed,
     Cancelled,
@@ -35,9 +44,17 @@ impl Stage {
 }
 
 pub enum Input {
-    Youtube(String),
+    Remote(String),
     Local { path: PathBuf, publish: bool },
     CaptionsOnly,
+}
+
+#[derive(Clone, Copy, Default, ValueEnum)]
+pub enum CaptionSource {
+    #[default]
+    Auto,
+    Whisper,
+    Platform,
 }
 
 pub struct Request {
@@ -47,38 +64,106 @@ pub struct Request {
     pub target: Option<String>,
     pub embed: bool,
     pub download_only: bool,
+    pub download_option: Option<String>,
+    pub download_probe: Option<Arc<media::DownloadProbe>>,
+    pub caption_source: CaptionSource,
+    pub dub: bool,
+    pub voice: Option<String>,
+    pub layout: Option<Layout>,
+    pub title: Option<String>,
+    pub clips: Option<clips::Options>,
+}
+
+impl Timings {
+    pub fn finished(start: Instant) -> Self {
+        Self {
+            total: elapsed(start),
+            ..Self::default()
+        }
+    }
 }
 
 impl Request {
+    pub fn new(input: Input) -> Self {
+        Self {
+            input,
+            captions: None,
+            source: None,
+            target: None,
+            embed: false,
+            download_only: false,
+            download_option: None,
+            download_probe: None,
+            caption_source: CaptionSource::Auto,
+            dub: false,
+            voice: None,
+            layout: None,
+            title: None,
+            clips: None,
+        }
+    }
+
     pub fn uses_provider(&self) -> bool {
         !self.download_only && (self.captions.is_none() || self.target.is_some())
     }
 
     pub fn validate(&self) -> Result<()> {
-        if let Input::Youtube(url) = &self.input {
-            media::normalize_youtube_url(url)?;
+        if let Input::Remote(url) = &self.input {
+            media::normalize_video_url(url)?;
         }
         if self.download_only {
             ensure!(
-                matches!(self.input, Input::Youtube(_)),
-                "download requires a YouTube URL"
+                matches!(self.input, Input::Remote(_)),
+                "download requires a supported video URL"
             );
             return Ok(());
         }
+        if matches!(self.caption_source, CaptionSource::Platform) {
+            ensure!(
+                matches!(self.input, Input::Remote(_)) || self.captions.is_some(),
+                "platform captions require a supported video link"
+            );
+        }
+        ensure!(
+            self.download_option.is_none(),
+            "download format selection requires download-only mode"
+        );
         if matches!(self.input, Input::CaptionsOnly) {
             ensure!(self.captions.is_some(), "provide an SRT or WebVTT file");
-            ensure!(!self.embed, "embedding subtitles requires a video");
+            ensure!(
+                !self.embed && self.layout.is_none() && self.clips.is_none(),
+                "embedding or rendering subtitles requires a video"
+            );
+        }
+        if let Some(clips) = self.clips {
+            clips.validate()?;
         }
         if let Some(source) = &self.source {
             ensure!(
-                source.len() == 2 && source.bytes().all(|byte| byte.is_ascii_lowercase()),
-                "source language must be a two-letter lowercase ISO 639-1 code"
+                source.len() <= 12
+                    && !source.is_empty()
+                    && source
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'),
+                "source language must be a language code such as en, yue or zh"
             );
         }
         if let Some(target) = &self.target {
             ensure!(
-                target.chars().count() <= 64 && !target.chars().any(char::is_control),
-                "target language must be at most 64 characters"
+                target.chars().count() <= 80 && !target.chars().any(char::is_control),
+                "target language must be at most 80 characters"
+            );
+        }
+        if let Some(voice) = &self.voice {
+            ensure!(
+                voice.chars().count() <= 100 && !voice.chars().any(char::is_control),
+                "voice is too long"
+            );
+        }
+        if let Some(title) = &self.title {
+            ensure!(
+                title.chars().count() <= 150 && !title.chars().any(char::is_control),
+                "title is too long"
             );
         }
         Ok(())
@@ -96,6 +181,8 @@ pub struct Timings {
     #[serde(skip_serializing_if = "Option::is_none")]
     downloading: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    native_captions: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     extracting: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     transcribing: Option<u64>,
@@ -104,7 +191,13 @@ pub struct Timings {
     #[serde(skip_serializing_if = "Option::is_none")]
     subtitles: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    dubbing: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     muxing: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rendering: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clipping: Option<u64>,
     pub total: u64,
 }
 
@@ -114,23 +207,50 @@ pub struct Outcome {
     pub timings_ms: Timings,
 }
 
-pub fn video_extension(path: &Path) -> Option<&'static str> {
-    const SUPPORTED: &[&str] = &[
-        "mp4", "mkv", "webm", "mov", "avi", "m4v", "mpeg", "mpg", "ts", "flv", "ogv",
-    ];
-    let extension = path.extension()?.to_str()?;
-    SUPPORTED
-        .iter()
-        .copied()
-        .find(|item| extension.eq_ignore_ascii_case(item))
+#[derive(Deserialize, Serialize)]
+pub struct CueTracks {
+    pub source: Vec<Cue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translated: Option<Vec<Cue>>,
 }
 
-fn elapsed(start: Instant) -> u64 {
+pub fn video_extension(path: &Path) -> Option<&'static str> {
+    extension(
+        path,
+        &[
+            "mp4", "mkv", "webm", "mov", "avi", "m4v", "mpeg", "mpg", "ts", "flv", "ogv",
+        ],
+    )
+}
+
+fn extension(path: &Path, supported: &[&'static str]) -> Option<&'static str> {
+    let suffix = path.extension()?.to_str()?;
+    supported
+        .iter()
+        .copied()
+        .find(|item| suffix.eq_ignore_ascii_case(item))
+}
+
+fn download_name(path: &Path) -> Result<String> {
+    if let Some(ext) = extension(path, &["srt", "vtt"]) {
+        Ok(format!("captions.{ext}"))
+    } else if let Some(ext) = extension(path, &["mp3", "m4a", "aac", "opus", "ogg", "wav", "flac"])
+    {
+        Ok(format!("audio.{ext}"))
+    } else {
+        Ok(format!(
+            "video.{}",
+            video_extension(path).context("unsupported downloaded media format")?
+        ))
+    }
+}
+
+pub fn elapsed(start: Instant) -> u64 {
     start.elapsed().as_millis().try_into().unwrap_or(u64::MAX)
 }
 
 pub async fn run(
-    request: Request,
+    mut request: Request,
     provider: Option<&Provider>,
     working: &Path,
     notify: impl Fn(Stage),
@@ -142,104 +262,173 @@ pub async fn run(
     let output = working.join("outputs");
     fs::create_dir(&output).await?;
 
-    let (video, publish_video) = match request.input {
-        Input::Youtube(url) => {
+    let (video, publish_video) = match &request.input {
+        Input::Remote(url) => {
             notify(Stage::Downloading);
-            let started = Instant::now();
+            let stage_start = Instant::now();
             let download_dir = working.join("download");
             fs::create_dir(&download_dir).await?;
-            let video = media::download(&url, &download_dir).await?;
-            timings.downloading = Some(elapsed(started));
+            let (video, native_captions) = if let Some(option) = &request.download_option {
+                let media = if let Some(probe) = &request.download_probe {
+                    media::download_from_probe(probe, &download_dir, option).await?
+                } else {
+                    media::download_selected(url, &download_dir, option).await?
+                };
+                (media, None)
+            } else if !request.download_only
+                && request.captions.is_none()
+                && !matches!(request.caption_source, CaptionSource::Whisper)
+            {
+                media::download_with_captions(url, &download_dir, request.source.as_deref()).await?
+            } else {
+                (media::download(url, &download_dir).await?, None)
+            };
+            timings.downloading = Some(elapsed(stage_start));
+            if let Some(path) = native_captions
+                && read_captions(&path).await.is_ok()
+            {
+                request.captions = Some(path);
+            }
+            if !request.download_only
+                && request.captions.is_none()
+                && matches!(request.caption_source, CaptionSource::Platform)
+            {
+                let stage_start = Instant::now();
+                let captions_dir = working.join("native");
+                fs::create_dir(&captions_dir).await?;
+                request.captions = Some(
+                    media::preferred_captions(url, &captions_dir, request.source.as_deref())
+                        .await?
+                        .context("this video has no matching platform subtitles")?,
+                );
+                timings.native_captions = Some(elapsed(stage_start));
+            }
             (Some(video), true)
         }
-        Input::Local { path, publish } => (Some(path), publish),
+        Input::Local { path, publish } => (Some(path.clone()), *publish),
         Input::CaptionsOnly => (None, false),
     };
 
     if !request.download_only {
         let source = match request.captions {
-            Some(path) => {
-                let file = fs::File::open(&path).await.context("open subtitle file")?;
-                let mut data = String::new();
-                file.take((CAPTIONS_LIMIT + 1) as u64)
-                    .read_to_string(&mut data)
-                    .await
-                    .context("read subtitles as UTF-8")?;
-                ensure!(data.len() <= CAPTIONS_LIMIT, "subtitle file exceeds 2 MiB");
-                subtitle::parse(&data).context("parse subtitle file")?
-            }
+            Some(path) => read_captions(&path).await?,
             None => {
                 let provider = provider.context("speech recognition is not configured")?;
+                let video = video
+                    .as_deref()
+                    .context("audio extraction requires a video")?;
                 notify(Stage::Extracting);
-                let started = Instant::now();
-                let audio = working.join("audio.mp3");
-                media::extract_audio(
-                    video
-                        .as_deref()
-                        .context("audio extraction requires a video")?,
-                    &audio,
-                )
-                .await?;
-                timings.extracting = Some(elapsed(started));
+                let stage_start = Instant::now();
+                let audio = working.join(provider.audio_filename());
+                media::extract_audio(video, &audio).await?;
+                timings.extracting = Some(elapsed(stage_start));
 
                 notify(Stage::Transcribing);
-                let started = Instant::now();
+                let stage_start = Instant::now();
                 let cues = provider
                     .transcribe(&audio, request.source.as_deref())
                     .await?;
-                timings.transcribing = Some(elapsed(started));
+                timings.transcribing = Some(elapsed(stage_start));
                 cues
             }
         };
         let translated = if let Some(target) = request.target {
             notify(Stage::Translating);
-            let started = Instant::now();
+            let stage_start = Instant::now();
             let cues = provider
                 .context("translation is not configured")?
                 .translate(&source, &target)
                 .await?;
-            timings.translating = Some(elapsed(started));
+            timings.translating = Some(elapsed(stage_start));
             Some(cues)
         } else {
             None
         };
-
+        let tracks = CueTracks { source, translated };
+        let preferred = tracks.translated.as_deref().unwrap_or(&tracks.source);
         notify(Stage::Subtitles);
-        let started = Instant::now();
-        write_captions(&output, "source", &source, &mut artifacts).await?;
-        if let Some(translated) = translated {
-            write_captions(&output, "translated", &translated, &mut artifacts).await?;
-        }
-        timings.subtitles = Some(elapsed(started));
+        let stage_start = Instant::now();
+        write_tracks(&output, &tracks, &mut artifacts).await?;
+        timings.subtitles = Some(elapsed(stage_start));
+
+        let audio = if request.dub {
+            notify(Stage::Dubbing);
+            let stage_start = Instant::now();
+            let path = output.join("dubbed.mp3");
+            dubbing::dub(preferred, request.voice.as_deref(), &path, working).await?;
+            artifacts.push(artifact("dubbed.mp3"));
+            timings.dubbing = Some(elapsed(stage_start));
+            Some(path)
+        } else {
+            None
+        };
 
         if request.embed {
             notify(Stage::Muxing);
-            let started = Instant::now();
-            let srt = artifacts
-                .iter()
-                .find(|item| item.name == "translated.srt")
-                .map_or("source.srt", |item| item.name.as_str());
-            let name = "subtitled.mkv";
+            let stage_start = Instant::now();
+            let srt = if tracks.translated.is_some() {
+                "translated.srt"
+            } else {
+                "source.srt"
+            };
             media::embed(
                 video.as_deref().context("embedding requires a video")?,
                 &output.join(srt),
-                &output.join(name),
+                &output.join("subtitled.mkv"),
             )
             .await?;
-            artifacts.push(artifact(name.into()));
-            timings.muxing = Some(elapsed(started));
+            artifacts.push(artifact("subtitled.mkv"));
+            timings.muxing = Some(elapsed(stage_start));
+        }
+
+        if let Some(layout) = request.layout {
+            notify(Stage::Rendering);
+            let stage_start = Instant::now();
+            let cues = match (layout, &tracks.translated, &audio) {
+                (Layout::Vertical, Some(target), None) => {
+                    subtitle::short_bilingual(&tracks.source, target)?
+                }
+                (Layout::Vertical, _, _) => subtitle::short_form(preferred)?,
+                (Layout::Horizontal, Some(target), None) => {
+                    subtitle::bilingual(&tracks.source, target)?
+                }
+                (Layout::Horizontal, _, _) => preferred.to_vec(),
+            };
+            let mut options = render::Options::new(layout);
+            options.audio = audio.as_deref();
+            options.title = request.title.as_deref();
+            render::render(
+                video.as_deref().context("render requires a video")?,
+                render::Captions::Cues(&cues),
+                &output.join("rendered.mp4"),
+                working,
+                options,
+            )
+            .await?;
+            artifacts.push(artifact("rendered.mp4"));
+            timings.rendering = Some(elapsed(stage_start));
+        }
+        if let Some(options) = request.clips {
+            notify(Stage::Clipping);
+            let stage_start = Instant::now();
+            let files = clips::create(
+                video.as_deref().context("clipping requires a video")?,
+                &tracks.source,
+                &output,
+                options,
+            )
+            .await?;
+            artifacts.extend(files.into_iter().map(artifact));
+            timings.clipping = Some(elapsed(stage_start));
         }
     }
 
     if publish_video {
-        let video = video.context("publishing requires a video")?;
-        let Some(extension) = video_extension(&video) else {
-            bail!("downloader returned an unsupported video format");
-        };
-        let name = format!("video.{extension}");
+        let video = video.context("publishing requires a media file")?;
+        let name = download_name(&video)?;
         fs::rename(video, output.join(&name))
             .await
-            .context("publish original video")?;
+            .context("publish original media")?;
         artifacts.push(artifact(name));
     }
     timings.total = elapsed(started);
@@ -249,17 +438,45 @@ pub async fn run(
     })
 }
 
-fn artifact(name: String) -> Artifact {
+pub async fn read_captions(path: &Path) -> Result<Vec<Cue>> {
+    let file = fs::File::open(path).await.context("open subtitle file")?;
+    let mut data = String::new();
+    file.take((CAPTIONS_LIMIT + 1) as u64)
+        .read_to_string(&mut data)
+        .await
+        .context("read subtitles as UTF-8")?;
+    ensure!(data.len() <= CAPTIONS_LIMIT, "subtitle file exceeds 2 MiB");
+    subtitle::parse(&data).context("parse subtitle file")
+}
+
+pub fn artifact(name: impl Into<String>) -> Artifact {
+    let name = name.into();
     Artifact {
         url: name.clone(),
         name,
     }
 }
 
+pub async fn write_tracks(
+    output: &Path,
+    tracks: &CueTracks,
+    artifacts: &mut Vec<Artifact>,
+) -> Result<()> {
+    write_captions(output, "source", &tracks.source, artifacts).await?;
+    if let Some(translated) = &tracks.translated {
+        write_captions(output, "translated", translated, artifacts).await?;
+        let bilingual = subtitle::bilingual(&tracks.source, translated)?;
+        write_captions(output, "bilingual", &bilingual, artifacts).await?;
+        let portrait = subtitle::short_bilingual(&tracks.source, translated)?;
+        write_captions(output, "portrait", &portrait, artifacts).await?;
+    }
+    Ok(())
+}
+
 async fn write_captions(
     output: &Path,
     stem: &str,
-    cues: &[subtitle::Cue],
+    cues: &[Cue],
     artifacts: &mut Vec<Artifact>,
 ) -> Result<()> {
     for (extension, data) in [

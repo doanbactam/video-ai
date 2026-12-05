@@ -1,0 +1,154 @@
+"use strict";
+
+const mediaControls = (() => {
+  const find = (id) => document.getElementById(id);
+  const link = find("input-url");
+  const output = find("download-option");
+  const inspect = find("inspect-media");
+  const status = find("inspect-status");
+  const dub = find("dub-video");
+  const layout = find("render-layout");
+  const title = find("render-title");
+  const speechForm = find("speech-form");
+  let activeProbe = null;
+  let currentMode = "url";
+
+  function clearFormats() {
+    activeProbe?.abort();
+    activeProbe = null;
+    inspect.disabled = false;
+    output.replaceChildren(new Option("Video · tự động", ""));
+    status.textContent = "";
+  }
+
+  function describe(option) {
+    const labels = { video: "Video", audio: "Âm thanh", subtitle: "Phụ đề" };
+    const resolution = option.height ? option.height + "p" : "";
+    const bitrate = option.bitrateKbps ? Math.round(option.bitrateKbps) + " kb/s" : "";
+    const origin = option.subtitleSource === "automatic" ? "Tự động" : "";
+    return [
+      labels[option.mediaType], option.container?.toUpperCase(), resolution, bitrate,
+      option.audioLanguage || option.subtitleName || option.subtitleLanguage, origin,
+    ].filter(Boolean).join(" · ");
+  }
+
+  function sync(mode, downloadOnly) {
+    currentMode = mode;
+    find("download-options").hidden = !downloadOnly;
+    find("native-captions-row").hidden = mode !== "url";
+    find("render-layout-row").hidden = mode === "captions";
+    find("render-title-row").hidden = mode === "captions" || layout.value !== "vertical";
+    find("dub-voice-row").hidden = !dub.checked;
+    find("clip-settings").hidden = mode === "captions";
+  }
+
+  function append(data, mode, downloadOnly) {
+    if (downloadOnly) {
+      if (output.value) data.append("download_option", output.value);
+      return;
+    }
+    if (mode === "url" && !find("native-captions").checked) data.append("native_captions", "false");
+    if (dub.checked) {
+      data.append("dub", "true");
+      const voice = find("dub-voice").value.trim();
+      if (voice) data.append("voice", voice);
+    }
+    if (mode !== "captions" && find("clip-enable").checked) {
+      data.append("clips", find("clip-count").value || "3");
+      data.append("min_clip_seconds", find("clip-min").value || "90");
+      data.append("max_clip_seconds", find("clip-max").value || "180");
+    }
+    if (mode !== "captions" && layout.value) {
+      data.append("render", layout.value);
+      if (layout.value === "vertical" && title.value.trim()) data.append("title", title.value.trim());
+    }
+  }
+
+  link.addEventListener("input", clearFormats);
+  find("sample").addEventListener("click", clearFormats);
+  inspect.addEventListener("click", async () => {
+    clearFormats();
+    const url = link.value.trim();
+    if (!url || !link.checkValidity()) {
+      status.textContent = "Nhập liên kết video hợp lệ.";
+      link.focus();
+      return;
+    }
+    const controller = new AbortController();
+    activeProbe = controller;
+    inspect.disabled = true;
+    status.textContent = "Đang đọc các định dạng…";
+    try {
+      const response = await fetch("/api/downloads/probe", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }), signal: controller.signal,
+      });
+      const value = await response.json();
+      if (!response.ok) throw new Error(value.error || "Không đọc được định dạng.");
+      if (activeProbe !== controller) return;
+      const groups = new Map();
+      for (const option of value.options || []) {
+        if (!["audio", "video", "subtitle"].includes(option.mediaType) || !option.id) continue;
+        if (!groups.has(option.mediaType)) {
+          const group = document.createElement("optgroup");
+          group.label = { audio: "Âm thanh", video: "Video", subtitle: "Phụ đề" }[option.mediaType];
+          groups.set(option.mediaType, group);
+          output.append(group);
+        }
+        groups.get(option.mediaType).append(new Option(describe(option), option.id));
+      }
+      status.textContent = [value.title, value.platform].filter(Boolean).join(" · ");
+    } catch (error) {
+      if (activeProbe === controller) status.textContent = error.message || "Không đọc được định dạng.";
+    } finally {
+      if (activeProbe === controller) {
+        activeProbe = null;
+        inspect.disabled = false;
+      }
+    }
+  });
+  dub.addEventListener("change", () => { find("dub-voice-row").hidden = !dub.checked; });
+  layout.addEventListener("change", () => { find("render-title-row").hidden = currentMode === "captions" || layout.value !== "vertical"; });
+
+  find("clip-enable").addEventListener("change", (event) => {
+    find("clip-options").hidden = !event.target.checked;
+  });
+  speechForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = find("speech-submit");
+    const speechStatus = find("speech-status");
+    const result = find("speech-result");
+    const text = find("speech-text").value.trim();
+    if (!text || button.disabled) return;
+    result.hidden = true;
+    button.disabled = true;
+    speechStatus.textContent = "Đang tạo giọng đọc…";
+    try {
+      const response = await fetch("/api/tts", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text,
+          voice: find("speech-voice").value.trim() || null,
+          speed: Number(find("speech-speed").value) || null,
+          instructions: find("speech-instructions").value.trim() || null,
+        }),
+      });
+      const value = await response.json();
+      if (!response.ok) throw new Error(value.error || "Không tạo được giọng đọc.");
+      const file = value.artifacts?.find((item) => item.name === "narration.mp3");
+      if (!file || !/^\/api\/jobs\/[a-f0-9-]+\/artifacts\/narration\.mp3$/.test(file.url)) {
+        throw new Error("Máy chủ chưa trả tệp âm thanh phù hợp.");
+      }
+      find("speech-preview").src = file.url;
+      find("speech-download").href = file.url;
+      speechStatus.textContent = "Đã tạo giọng đọc.";
+      result.hidden = false;
+    } catch (error) {
+      speechStatus.textContent = error.message || "Không tạo được giọng đọc.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  return { append, sync };
+})();

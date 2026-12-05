@@ -3,14 +3,14 @@ use std::{env, path::Path, sync::Arc, time::Duration};
 use anyhow::{Context, Result, ensure};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use reqwest::{
-    Body, Client, RequestBuilder, Url,
+    Body, Client, RequestBuilder, Response, Url,
     multipart::{Form, Part},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{fs::File, sync::Semaphore};
 use tokio_util::io::ReaderStream;
 
-use crate::{media, subtitle::Cue};
+use crate::{local_asr::LocalAsr, media, subtitle::Cue};
 
 const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 const ASR_UPLOAD_LIMIT: u64 = 24_000_000;
@@ -30,31 +30,42 @@ const TRANSLATION_INSTRUCTIONS: &str = concat!(
 #[derive(Clone)]
 pub struct Provider {
     client: Client,
-    speech: Endpoint,
+    speech: SpeechBackend,
     translation: Endpoint,
 }
 
 #[derive(Clone)]
-struct Endpoint {
+enum SpeechBackend {
+    OpenAi(Endpoint),
+    WhisperCli(LocalAsr),
+}
+
+#[derive(Clone)]
+pub(crate) struct Endpoint {
     url: Url,
     key: Option<String>,
-    model: String,
+    pub(crate) model: String,
     timeout: Duration,
-    concurrency: usize,
+    pub(crate) concurrency: usize,
     permits: Arc<Semaphore>,
 }
 
 impl Provider {
     pub fn from_env() -> Result<Self> {
-        let client = Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .context("cannot initialize HTTP client")?;
-
+        let speech = match env_string("ASR_ENGINE")?.as_deref() {
+            None | Some("openai") => SpeechBackend::OpenAi(Endpoint::from_env(
+                "ASR",
+                ["audio", "transcriptions"],
+                "whisper-1",
+                600,
+                2,
+            )?),
+            Some("whisper-cli") => SpeechBackend::WhisperCli(LocalAsr::from_env()),
+            Some(_) => anyhow::bail!("ASR_ENGINE must be openai or whisper-cli"),
+        };
         Ok(Self {
-            client,
-            speech: Endpoint::from_env("ASR", ["audio", "transcriptions"], "whisper-1", 600, 2)?,
+            client: http_client()?,
+            speech,
             translation: Endpoint::from_env(
                 "TRANSLATION",
                 ["chat", "completions"],
@@ -65,15 +76,36 @@ impl Provider {
         })
     }
 
+    pub fn audio_filename(&self) -> &'static str {
+        match self.speech {
+            SpeechBackend::OpenAi(_) => "audio.mp3",
+            SpeechBackend::WhisperCli(_) => "audio.wav",
+        }
+    }
+
     pub async fn transcribe(&self, audio: &Path, source: Option<&str>) -> Result<Vec<Cue>> {
-        self.speech.ensure_auth("ASR_API_KEY")?;
+        let source = whisper_language(source);
+        let source = source.as_deref();
+        match &self.speech {
+            SpeechBackend::OpenAi(speech) => self.transcribe_remote(speech, audio, source).await,
+            SpeechBackend::WhisperCli(speech) => speech.transcribe(audio, source).await,
+        }
+    }
+
+    async fn transcribe_remote(
+        &self,
+        speech: &Endpoint,
+        audio: &Path,
+        source: Option<&str>,
+    ) -> Result<Vec<Cue>> {
+        speech.ensure_auth("ASR_API_KEY")?;
         if tokio::fs::metadata(audio)
             .await
             .context("cannot inspect extracted audio")?
             .len()
             <= ASR_SPLIT_THRESHOLD
         {
-            return self.transcribe_part(audio, source, 0).await;
+            return self.transcribe_part(speech, audio, source, 0).await;
         }
 
         let parent = audio.parent().context("audio path has no parent")?;
@@ -87,12 +119,12 @@ impl Provider {
         let mut results: Vec<(usize, Vec<Cue>)> = stream::iter(parts.into_iter().enumerate())
             .map(|(index, (path, offset))| async move {
                 let cues = self
-                    .transcribe_part(&path, source, offset)
+                    .transcribe_part(speech, &path, source, offset)
                     .await
                     .with_context(|| format!("transcription of audio part {} failed", index + 1))?;
                 Ok::<_, anyhow::Error>((index, cues))
             })
-            .buffer_unordered(self.speech.concurrency)
+            .buffer_unordered(speech.concurrency)
             .try_collect()
             .await?;
         results.sort_by_key(|(index, _)| *index);
@@ -101,11 +133,12 @@ impl Provider {
 
     async fn transcribe_part(
         &self,
+        speech: &Endpoint,
         path: &Path,
         source: Option<&str>,
         offset_ms: u64,
     ) -> Result<Vec<Cue>> {
-        let _permit = self.speech.permits.acquire().await?;
+        let _permit = speech.permits.acquire().await?;
         let file = File::open(path)
             .await
             .context("cannot open extracted audio")?;
@@ -129,23 +162,25 @@ impl Provider {
             .file_name(filename)
             .mime_str("audio/mpeg")?;
         let mut form = Form::new()
-            .text("model", self.speech.model.clone())
+            .text("model", speech.model.clone())
             .text("response_format", "verbose_json")
             .part("file", part);
-        if let Some(language) = source
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && *s != "auto")
-        {
+        if let Some(language) = source {
             form = form.text("language", language.to_owned());
         }
 
-        let request = self.speech.request(&self.client).multipart(form);
+        let request = speech.request(&self.client).multipart(form);
         let reply: TranscriptionResponse = send_json(request, "speech provider").await?;
         reply.into_cues(offset_ms)
     }
 
     pub async fn translate(&self, cues: &[Cue], target: &str) -> Result<Vec<Cue>> {
         let target = target.trim();
+        let target = if target.eq_ignore_ascii_case("pinyin") {
+            "Mandarin Chinese in Hanyu Pinyin with tone marks"
+        } else {
+            target
+        };
         ensure!(
             !target.is_empty() && target.chars().count() <= 80,
             "invalid target language"
@@ -229,8 +264,20 @@ impl Provider {
     }
 }
 
+fn whisper_language(source: Option<&str>) -> Option<String> {
+    let language = source?.trim().to_ascii_lowercase();
+    let code = match language.as_str() {
+        "" | "auto" => return None,
+        "zh-cn" | "zh-tw" | "zh_cn" | "zh_tw" => "zh",
+        "fil" => "tl",
+        "jv" => "jw",
+        _ => return Some(language),
+    };
+    Some(code.to_owned())
+}
+
 impl Endpoint {
-    fn from_env(
+    pub(crate) fn from_env(
         prefix: &str,
         route: [&str; 2],
         default_model: &str,
@@ -283,7 +330,7 @@ impl Endpoint {
         })
     }
 
-    fn ensure_auth(&self, variable: &str) -> Result<()> {
+    pub(crate) fn ensure_auth(&self, variable: &str) -> Result<()> {
         ensure!(
             self.url.host_str() != Some("api.openai.com") || self.key.is_some(),
             "set {variable} or OPENAI_API_KEY to use api.openai.com"
@@ -291,7 +338,7 @@ impl Endpoint {
         Ok(())
     }
 
-    fn request(&self, client: &Client) -> RequestBuilder {
+    pub(crate) fn request(&self, client: &Client) -> RequestBuilder {
         let request = client.post(self.url.clone()).timeout(self.timeout);
         match &self.key {
             Some(key) => request.bearer_auth(key),
@@ -308,7 +355,7 @@ fn env_value(name: &str) -> Result<Option<String>> {
     }
 }
 
-fn env_string(name: &str) -> Result<Option<String>> {
+pub(crate) fn env_string(name: &str) -> Result<Option<String>> {
     Ok(env_value(name)?.filter(|value| !value.is_empty()))
 }
 
@@ -324,7 +371,15 @@ fn env_integer(name: &str, default: usize, max: usize) -> Result<usize> {
     Ok(value)
 }
 
-async fn send_json<T: DeserializeOwned>(request: RequestBuilder, operation: &str) -> Result<T> {
+pub(crate) fn http_client() -> Result<Client> {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .context("cannot initialize HTTP client")
+}
+
+pub(crate) async fn send(request: RequestBuilder, operation: &str) -> Result<Response> {
     let response = request.send().await.map_err(|error| {
         let detail = if error.is_timeout() {
             "timed out"
@@ -339,13 +394,21 @@ async fn send_json<T: DeserializeOwned>(request: RequestBuilder, operation: &str
     })?;
     let status = response.status();
     ensure!(status.is_success(), "{operation} returned HTTP {status}");
-    response.json().await.map_err(|error| {
-        if error.is_timeout() {
-            anyhow::anyhow!("{operation} response timed out")
-        } else {
-            anyhow::anyhow!("{operation} returned an invalid response")
-        }
-    })
+    Ok(response)
+}
+
+async fn send_json<T: DeserializeOwned>(request: RequestBuilder, operation: &str) -> Result<T> {
+    send(request, operation)
+        .await?
+        .json()
+        .await
+        .map_err(|error| {
+            if error.is_timeout() {
+                anyhow::anyhow!("{operation} response timed out")
+            } else {
+                anyhow::anyhow!("{operation} returned an invalid response")
+            }
+        })
 }
 
 #[derive(Deserialize)]
@@ -510,6 +573,18 @@ fn apply_translation(cues: &[Cue], content: &str) -> Result<Vec<Cue>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maps_product_language_codes_for_whisper() {
+        assert_eq!(whisper_language(None), None);
+        assert_eq!(whisper_language(Some("auto")), None);
+        assert_eq!(whisper_language(Some("zh-cn")).as_deref(), Some("zh"));
+        assert_eq!(whisper_language(Some("ZH-TW")).as_deref(), Some("zh"));
+        assert_eq!(whisper_language(Some("zh_tw")).as_deref(), Some("zh"));
+        assert_eq!(whisper_language(Some("fil")).as_deref(), Some("tl"));
+        assert_eq!(whisper_language(Some("jv")).as_deref(), Some("jw"));
+        assert_eq!(whisper_language(Some("vi")).as_deref(), Some("vi"));
+    }
 
     fn source_cues() -> Vec<Cue> {
         vec![

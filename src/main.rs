@@ -1,8 +1,14 @@
+mod clips;
+mod dubbing;
+mod local_asr;
 mod media;
 mod pipeline;
 mod provider;
+mod render;
 mod server;
 mod subtitle;
+mod waveform;
+mod workspace;
 
 use std::{
     net::SocketAddr,
@@ -13,8 +19,9 @@ use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use tokio::fs;
 
-use pipeline::{Input, Request, SAMPLE};
+use pipeline::{CaptionSource, Input, Request, SAMPLE};
 use provider::Provider;
+use render::{Layout, Preset};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -25,15 +32,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Create subtitles for a local video or YouTube URL.
+    /// Create subtitles for a local video or a supported platform link.
     Run {
-        /// Local video or YouTube URL. Optional with an existing subtitle file.
+        /// Local video or supported platform link. Optional with an existing subtitle file.
         #[arg(long, value_name = "PATH_OR_URL")]
         input: Option<String>,
         /// Existing SRT or WebVTT, skipping speech recognition.
         #[arg(long, value_name = "FILE")]
         captions: Option<PathBuf>,
-        /// ISO 639-1 code for the original audio. Automatic when omitted.
+        /// Language code for the original audio. Automatic when omitted.
         #[arg(long, value_name = "CODE")]
         source: Option<String>,
         /// Language name or code. Omit to keep the original language.
@@ -42,15 +49,89 @@ enum Command {
         /// Add a selectable subtitle track to a Matroska copy of the video.
         #[arg(long)]
         embed: bool,
+        /// Prefer platform captions, or always use speech recognition.
+        #[arg(long, value_enum, default_value_t = CaptionSource::Auto)]
+        caption_source: CaptionSource,
+        /// Synthesize timestamp-aligned narration from the translated or source subtitles.
+        #[arg(long)]
+        dub: bool,
+        /// Voice supported by the speech provider.
+        #[arg(long)]
+        voice: Option<String>,
+        /// Burn captions into a horizontal or vertical H.264 video.
+        #[arg(long, value_enum)]
+        render: Option<Layout>,
+        /// Title to display in vertical video.
+        #[arg(long)]
+        title: Option<String>,
+        /// Select up to this many subtitle-guided highlights from the source video.
+        #[arg(long)]
+        clips: Option<usize>,
+        #[arg(long, default_value_t = 90)]
+        min_clip_seconds: u64,
+        #[arg(long, default_value_t = 180)]
+        max_clip_seconds: u64,
         /// Empty or absent output directory.
         #[arg(long, value_name = "DIRECTORY")]
         output: PathBuf,
     },
-    /// Download a YouTube video without speech recognition or translation.
+    /// Download a video, audio track or platform subtitle.
     Download {
         #[arg(long, default_value = SAMPLE)]
         input: String,
+        /// Select an option ID from the inspect command.
+        #[arg(long)]
+        option: Option<String>,
         #[arg(long, value_name = "DIRECTORY")]
+        output: PathBuf,
+    },
+    /// List available formats and platform subtitles.
+    Inspect {
+        #[arg(long)]
+        input: String,
+    },
+    /// Burn subtitles from SRT, WebVTT or ASS into an MP4.
+    Render {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        captions: PathBuf,
+        #[arg(long, value_enum, default_value_t = Layout::Horizontal)]
+        layout: Layout,
+        #[arg(long)]
+        audio: Option<PathBuf>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long, value_enum, default_value_t = Preset::Fast)]
+        preset: Preset,
+        #[arg(long, default_value_t = 23)]
+        crf: u8,
+        #[arg(long)]
+        font: Option<String>,
+        #[arg(long)]
+        font_size: Option<u32>,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Synthesize narration from text or a timed subtitle file.
+    Tts {
+        #[arg(
+            long,
+            required_unless_present = "captions",
+            conflicts_with = "captions"
+        )]
+        text: Option<String>,
+        #[arg(long)]
+        captions: Option<PathBuf>,
+        #[arg(long)]
+        voice: Option<String>,
+        /// Playback rate factor for untimed narration.
+        #[arg(long, conflicts_with = "captions")]
+        speed: Option<f32>,
+        /// Delivery, tone or emotion instructions for providers that support them.
+        #[arg(long, conflicts_with = "captions")]
+        instructions: Option<String>,
+        #[arg(long)]
         output: PathBuf,
     },
     /// Serve the local web app and job API.
@@ -74,11 +155,19 @@ async fn main() -> Result<()> {
             source,
             target,
             embed,
+            caption_source,
+            dub,
+            voice,
+            render,
+            title,
+            clips,
+            min_clip_seconds,
+            max_clip_seconds,
             output,
         } => {
             let input = match input {
                 Some(input) if input.starts_with("https://") || input.starts_with("http://") => {
-                    Input::Youtube(input)
+                    Input::Remote(input)
                 }
                 Some(input) => {
                     let path = fs::canonicalize(&input).await.context("find input video")?;
@@ -93,32 +182,109 @@ async fn main() -> Result<()> {
                 }
                 None => Input::CaptionsOnly,
             };
-            execute(
-                Request {
-                    input,
-                    captions,
-                    source: optional_text(source),
-                    target: optional_text(target),
-                    embed,
-                    download_only: false,
-                },
-                output,
-            )
-            .await
+            let mut request = Request::new(input);
+            request.captions = captions;
+            request.source = optional_text(source);
+            request.target = optional_text(target);
+            request.embed = embed;
+            request.caption_source = caption_source;
+            request.dub = dub;
+            request.voice = optional_text(voice);
+            request.layout = render;
+            request.title = optional_text(title);
+            request.clips = clips.map(|count| clips::Options {
+                count,
+                min_seconds: min_clip_seconds,
+                max_seconds: max_clip_seconds,
+            });
+            execute(request, output).await
         }
-        Command::Download { input, output } => {
-            execute(
-                Request {
-                    input: Input::Youtube(input),
-                    captions: None,
-                    source: None,
-                    target: None,
-                    embed: false,
-                    download_only: true,
-                },
-                output,
-            )
-            .await
+        Command::Download {
+            input,
+            option,
+            output,
+        } => {
+            let mut request = Request::new(Input::Remote(input));
+            request.download_only = true;
+            request.download_option = option;
+            execute(request, output).await
+        }
+        Command::Inspect { input } => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&media::probe(&input).await?)?
+            );
+            Ok(())
+        }
+        Command::Render {
+            input,
+            captions,
+            layout,
+            audio,
+            title,
+            preset,
+            crf,
+            font,
+            font_size,
+            output,
+        } => {
+            let working = tempfile::tempdir_in(create_parent(&output).await?)?;
+            let options = render::Options {
+                layout,
+                title: title.as_deref(),
+                audio: audio.as_deref(),
+                preset,
+                crf,
+                font: font.as_deref(),
+                font_size,
+            };
+            if captions
+                .extension()
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case("ass"))
+            {
+                render::render(
+                    &input,
+                    render::Captions::Ass(&captions),
+                    &output,
+                    working.path(),
+                    options,
+                )
+                .await
+            } else {
+                let cues = pipeline::read_captions(&captions).await?;
+                render::render(
+                    &input,
+                    render::Captions::Cues(&cues),
+                    &output,
+                    working.path(),
+                    options,
+                )
+                .await
+            }
+        }
+        Command::Tts {
+            text,
+            captions,
+            voice,
+            speed,
+            instructions,
+            output,
+        } => {
+            let parent = create_parent(&output).await?;
+            if let Some(captions) = captions {
+                let working = tempfile::tempdir_in(parent)?;
+                let cues = pipeline::read_captions(&captions).await?;
+                dubbing::dub(&cues, voice.as_deref(), &output, working.path()).await
+            } else {
+                dubbing::speak(
+                    text.as_deref().context("provide text or captions")?,
+                    voice.as_deref(),
+                    speed,
+                    instructions.as_deref(),
+                    &output,
+                )
+                .await
+            }
         }
         Command::Serve { bind, data, jobs } => server::serve(bind, data, jobs).await,
     }
@@ -136,13 +302,7 @@ async fn execute(request: Request, output: PathBuf) -> Result<()> {
         "output must name a result directory"
     );
     check_output(&output).await?;
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)
-        .await
-        .context("create output parent directory")?;
+    let parent = create_parent(&output).await?;
     let working = tempfile::Builder::new()
         .prefix(".opencreator-")
         .tempdir_in(parent)?;
@@ -167,6 +327,17 @@ async fn execute(request: Request, output: PathBuf) -> Result<()> {
         .context("publish output directory")?;
     println!("{}", serde_json::to_string(&outcome)?);
     Ok(())
+}
+
+async fn create_parent(output: &Path) -> Result<&Path> {
+    let parent = output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)
+        .await
+        .context("create output parent directory")?;
+    Ok(parent)
 }
 
 async fn check_output(path: &Path) -> Result<()> {

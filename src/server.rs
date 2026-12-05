@@ -1,8 +1,10 @@
 use std::{
+    cmp::Reverse,
     collections::HashMap,
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, anyhow, ensure};
@@ -15,17 +17,27 @@ use axum::{
     routing::get,
 };
 use serde::{Deserialize, Serialize};
-use tokio::{fs, io::AsyncWriteExt, net::TcpListener, sync::Semaphore};
+use tokio::{
+    fs,
+    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
+    net::TcpListener,
+    sync::Semaphore,
+};
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 use uuid::Uuid;
 
 use crate::{
-    pipeline::{self, Artifact, Input, Request, Stage, Timings},
+    clips, dubbing, media,
+    pipeline::{self, Artifact, CaptionSource, CueTracks, Input, Request, Stage, Timings},
     provider::Provider,
+    render::Layout,
+    waveform, workspace,
 };
 
 const VIDEO_LIMIT: usize = 1024 * 1024 * 1024;
 const FIELD_LIMIT: usize = 4096;
+const PROBE_TTL: Duration = Duration::from_secs(120);
+const PROBE_LIMIT: usize = 32;
 const WORKFLOW_LIMIT: usize = VIDEO_LIMIT + pipeline::CAPTIONS_LIMIT + 64 * 1024;
 
 #[derive(Clone)]
@@ -33,8 +45,14 @@ struct App {
     data: PathBuf,
     provider: Provider,
     jobs: Arc<Mutex<HashMap<Uuid, Arc<Job>>>>,
+    probes: Arc<Mutex<HashMap<String, CachedProbe>>>,
     capacity: Arc<Semaphore>,
     shutting_down: CancellationToken,
+}
+
+struct CachedProbe {
+    created: Instant,
+    data: Arc<media::DownloadProbe>,
 }
 
 struct Job {
@@ -51,6 +69,8 @@ struct JobStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     timings_ms: Option<Timings>,
     artifacts: Vec<Artifact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent_id: Option<String>,
 }
 
 impl Job {
@@ -66,6 +86,44 @@ impl Job {
 impl App {
     fn active_job(&self, id: Uuid) -> Option<Arc<Job>> {
         self.jobs.lock().unwrap().get(&id).cloned()
+    }
+
+    fn slot(&self) -> Result<tokio::sync::OwnedSemaphorePermit, ApiError> {
+        self.capacity.clone().try_acquire_owned().map_err(|_| {
+            ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "all job slots are busy".into(),
+            )
+        })
+    }
+
+    fn cached_probe(&self, url: &str) -> Option<Arc<media::DownloadProbe>> {
+        self.probes
+            .lock()
+            .unwrap()
+            .get(url)
+            .filter(|probe| probe.created.elapsed() <= PROBE_TTL)
+            .map(|probe| probe.data.clone())
+    }
+
+    fn save_probe(&self, url: String, data: Arc<media::DownloadProbe>) {
+        let mut probes = self.probes.lock().unwrap();
+        probes.retain(|_, entry| entry.created.elapsed() <= PROBE_TTL);
+        if probes.len() >= PROBE_LIMIT
+            && let Some(oldest) = probes
+                .iter()
+                .min_by_key(|(_, entry)| entry.created)
+                .map(|(key, _)| key.clone())
+        {
+            probes.remove(&oldest);
+        }
+        probes.insert(
+            url,
+            CachedProbe {
+                created: Instant::now(),
+                data,
+            },
+        );
     }
 
     async fn job_status(&self, id: Uuid) -> Result<JobStatus, ApiError> {
@@ -96,11 +154,13 @@ pub async fn serve(bind: SocketAddr, data: PathBuf, concurrency: usize) -> anyho
         data: fs::canonicalize(data).await?,
         provider: Provider::from_env()?,
         jobs: Arc::new(Mutex::new(HashMap::new())),
+        probes: Arc::new(Mutex::new(HashMap::new())),
         capacity: Arc::new(Semaphore::new(concurrency)),
         shutting_down: CancellationToken::new(),
     };
     let shutdown = app.shutting_down.clone();
     let capacity = app.capacity.clone();
+    let workspace = workspace::routes(app.data.clone())?;
     let router = Router::new()
         .route(
             "/",
@@ -129,14 +189,67 @@ pub async fn serve(bind: SocketAddr, data: PathBuf, concurrency: usize) -> anyho
                 )
             }),
         )
+        .route(
+            "/languages.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_bytes!("../web/languages.js"),
+                )
+            }),
+        )
+        .route(
+            "/media-controls.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_bytes!("../web/media-controls.js"),
+                )
+            }),
+        )
+        .route(
+            "/editor.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_bytes!("../web/editor.js"),
+                )
+            }),
+        )
+        .route(
+            "/editor.css",
+            get(|| async {
+                asset(
+                    "text/css; charset=utf-8",
+                    include_bytes!("../web/editor.css"),
+                )
+            }),
+        )
         .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
         .route(
             "/api/jobs",
-            axum::routing::post(submit).layer(DefaultBodyLimit::max(WORKFLOW_LIMIT)),
+            get(job_history)
+                .post(submit)
+                .layer(DefaultBodyLimit::max(WORKFLOW_LIMIT)),
         )
         .route("/api/jobs/{id}", get(status).delete(cancel))
         .route("/api/jobs/{id}/artifacts/{name}", get(artifact))
-        .with_state(app);
+        .route("/api/jobs/{id}/cues", get(cues))
+        .route("/api/jobs/{id}/waveform", get(waveform))
+        .route(
+            "/api/jobs/{id}/versions",
+            axum::routing::post(save_version).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
+        .route(
+            "/api/downloads/probe",
+            axum::routing::post(probe).layer(DefaultBodyLimit::max(FIELD_LIMIT)),
+        )
+        .route(
+            "/api/tts",
+            axum::routing::post(speak).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+        .with_state(app)
+        .merge(workspace);
 
     let listener = TcpListener::bind(bind).await.context("bind web server")?;
     eprintln!("Listening on http://{}", listener.local_addr()?);
@@ -208,12 +321,7 @@ async fn submit(
     mut multipart: Multipart,
 ) -> Result<impl IntoResponse, ApiError> {
     reject_cross_site(&headers)?;
-    let permit = app.capacity.clone().try_acquire_owned().map_err(|_| {
-        ApiError(
-            StatusCode::TOO_MANY_REQUESTS,
-            "all job slots are busy".into(),
-        )
-    })?;
+    let permit = app.slot()?;
     let working = tempfile::Builder::new()
         .prefix("work-")
         .tempdir_in(&app.data)
@@ -226,6 +334,15 @@ async fn submit(
     let mut target = None;
     let mut embed = None;
     let mut download_only = None;
+    let mut download_option = None;
+    let mut native_captions = None;
+    let mut dub = None;
+    let mut voice = None;
+    let mut layout = None;
+    let mut title = None;
+    let mut clip_count = None;
+    let mut min_clip_seconds = None;
+    let mut max_clip_seconds = None;
     while let Some(field) = multipart.next_field().await.map_err(ApiError::input)? {
         match field.name() {
             Some("video") if video.is_none() => {
@@ -248,6 +365,33 @@ async fn submit(
             Some("download_only") if download_only.is_none() => {
                 download_only = Some(read_flag(field).await?)
             }
+            Some("download_option") if download_option.is_none() => {
+                download_option = Some(read_field(field).await?)
+            }
+            Some("native_captions") if native_captions.is_none() => {
+                native_captions = Some(read_flag(field).await?)
+            }
+            Some("dub") if dub.is_none() => dub = Some(read_flag(field).await?),
+            Some("voice") if voice.is_none() => voice = Some(read_field(field).await?),
+            Some("title") if title.is_none() => title = Some(read_field(field).await?),
+            Some("clips") if clip_count.is_none() => clip_count = Some(read_number(field).await?),
+            Some("min_clip_seconds") if min_clip_seconds.is_none() => {
+                min_clip_seconds = Some(read_number(field).await?)
+            }
+            Some("max_clip_seconds") if max_clip_seconds.is_none() => {
+                max_clip_seconds = Some(read_number(field).await?)
+            }
+            Some("render") if layout.is_none() => {
+                layout = Some(match read_field(field).await?.as_str() {
+                    "horizontal" => Layout::Horizontal,
+                    "vertical" => Layout::Vertical,
+                    _ => {
+                        return Err(ApiError::input(
+                            "render layout must be horizontal or vertical",
+                        ));
+                    }
+                });
+            }
             _ => return Err(ApiError::input("unexpected or duplicate form field")),
         }
     }
@@ -256,23 +400,42 @@ async fn submit(
             path,
             publish: true,
         },
-        (None, Some(url)) => Input::Youtube(url),
+        (None, Some(url)) => Input::Remote(url),
         (None, None) if captions.is_some() => Input::CaptionsOnly,
         _ => {
             return Err(ApiError::input(
-                "provide a video upload, YouTube URL or subtitle file",
+                "provide a video upload, a supported video link or a subtitle file",
             ));
         }
     };
-    let request = Request {
-        input,
-        captions,
-        source: source.filter(|value| !value.is_empty()),
-        target: target.filter(|value| !value.is_empty()),
-        embed: embed.unwrap_or(false),
-        download_only: download_only.unwrap_or(false),
+    let mut request = Request::new(input);
+    request.captions = captions;
+    request.source = source.filter(|value| !value.is_empty());
+    request.target = target.filter(|value| !value.is_empty());
+    request.embed = embed.unwrap_or(false);
+    request.download_only = download_only.unwrap_or(false);
+    request.download_option = download_option.filter(|value| !value.is_empty());
+    request.caption_source = if native_captions.unwrap_or(true) {
+        CaptionSource::Auto
+    } else {
+        CaptionSource::Whisper
     };
+    request.dub = dub.unwrap_or(false);
+    request.voice = voice.filter(|value| !value.is_empty());
+    request.layout = layout;
+    request.title = title.filter(|value| !value.is_empty());
+    request.clips = clip_count.map(|count| clips::Options {
+        count,
+        min_seconds: min_clip_seconds.unwrap_or(90),
+        max_seconds: max_clip_seconds.unwrap_or(180),
+    });
     request.validate().map_err(ApiError::input)?;
+    if request.download_option.is_some()
+        && let Input::Remote(url) = &request.input
+    {
+        let normalized = media::normalize_video_url(url).map_err(ApiError::input)?;
+        request.download_probe = app.cached_probe(&normalized);
+    }
 
     let id = Uuid::new_v4();
     let status = JobStatus {
@@ -281,6 +444,7 @@ async fn submit(
         error: None,
         timings_ms: None,
         artifacts: Vec::new(),
+        parent_id: None,
     };
     let job = Arc::new(Job {
         status: Mutex::new(status.clone()),
@@ -295,17 +459,8 @@ async fn submit(
             result = pipeline::run(request, Some(&app.provider), working.path(), |stage| job.stage(stage)) => Some(result),
         };
         let result = match result {
-            Some(Ok(mut outcome)) if !job.cancel.is_cancelled() => {
-                for item in &mut outcome.artifacts {
-                    item.url = format!("/api/jobs/{id}/artifacts/{}", item.name);
-                }
-                let status = JobStatus {
-                    id: id.to_string(),
-                    stage: Stage::Done,
-                    error: None,
-                    timings_ms: Some(outcome.timings_ms),
-                    artifacts: outcome.artifacts,
-                };
+            Some(Ok(outcome)) if !job.cancel.is_cancelled() => {
+                let status = completed(id, None, outcome.artifacts, outcome.timings_ms);
                 Some(
                     publish_job(working.path(), &app.data, id, &status)
                         .await
@@ -331,6 +486,202 @@ async fn submit(
     });
 
     Ok((StatusCode::ACCEPTED, Json(status)))
+}
+
+fn completed(
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    mut artifacts: Vec<Artifact>,
+    timings: Timings,
+) -> JobStatus {
+    for item in &mut artifacts {
+        item.url = format!("/api/jobs/{id}/artifacts/{}", item.name);
+    }
+    JobStatus {
+        id: id.to_string(),
+        stage: Stage::Done,
+        error: None,
+        timings_ms: Some(timings),
+        artifacts,
+        parent_id: parent_id.map(|id| id.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct ProbeRequest {
+    url: String,
+}
+
+async fn probe(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(request): Json<ProbeRequest>,
+) -> Result<Response, ApiError> {
+    reject_cross_site(&headers)?;
+    let key = media::normalize_video_url(&request.url).map_err(ApiError::input)?;
+    if let Some(probe) = app.cached_probe(&key) {
+        return Ok(Json(probe.as_ref()).into_response());
+    }
+    let _permit = app.slot()?;
+    let probe = Arc::new(media::probe(&key).await.map_err(ApiError::input)?);
+    app.save_probe(key, probe.clone());
+    Ok(Json(probe.as_ref()).into_response())
+}
+
+#[derive(Deserialize)]
+struct SpeakRequest {
+    text: String,
+    voice: Option<String>,
+    speed: Option<f32>,
+    instructions: Option<String>,
+}
+
+async fn speak(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(request): Json<SpeakRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    reject_cross_site(&headers)?;
+    let _permit = app.slot()?;
+    let started = Instant::now();
+    let working = tempfile::tempdir_in(&app.data).map_err(ApiError::internal)?;
+    let output = working.path().join("outputs");
+    fs::create_dir(&output).await.map_err(ApiError::internal)?;
+    dubbing::speak(
+        &request.text,
+        request.voice.as_deref(),
+        request.speed,
+        request.instructions.as_deref(),
+        &output.join("narration.mp3"),
+    )
+    .await
+    .map_err(ApiError::input)?;
+    let id = Uuid::new_v4();
+    let status = completed(
+        id,
+        None,
+        vec![pipeline::artifact("narration.mp3")],
+        Timings::finished(started),
+    );
+    publish_job(working.path(), &app.data, id, &status)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok((StatusCode::CREATED, Json(status)))
+}
+
+async fn cues(
+    State(app): State<App>,
+    RoutePath(id): RoutePath<String>,
+) -> Result<Json<CueTracks>, ApiError> {
+    let id = parse_id(&id)?;
+    let status = app.job_status(id).await?;
+    if !status
+        .artifacts
+        .iter()
+        .any(|item| item.name == "source.srt")
+    {
+        return Err(ApiError::missing());
+    }
+    let dir = app.data.join(id.to_string());
+    let source = pipeline::read_captions(&dir.join("source.srt"))
+        .await
+        .map_err(ApiError::internal)?;
+    let translated = if status
+        .artifacts
+        .iter()
+        .any(|item| item.name == "translated.srt")
+    {
+        Some(
+            pipeline::read_captions(&dir.join("translated.srt"))
+                .await
+                .map_err(ApiError::internal)?,
+        )
+    } else {
+        None
+    };
+    Ok(Json(CueTracks { source, translated }))
+}
+
+async fn waveform(
+    State(app): State<App>,
+    RoutePath(id): RoutePath<String>,
+) -> Result<Response, ApiError> {
+    let id = parse_id(&id)?;
+    let status = app.job_status(id).await?;
+    let video = status
+        .artifacts
+        .iter()
+        .find(|item| item.name.starts_with("video."))
+        .ok_or_else(ApiError::missing)?;
+    let dir = app.data.join(id.to_string());
+    let cache = dir.join("waveform-cache.json");
+    let data = if let Ok(data) = fs::read(&cache).await {
+        data
+    } else {
+        let _permit = app.slot()?;
+        let waveform = waveform::analyze(&dir.join(&video.name))
+            .await
+            .map_err(ApiError::input)?;
+        let data = serde_json::to_vec(&waveform).map_err(ApiError::internal)?;
+        let temporary = tempfile::NamedTempFile::new_in(&dir).map_err(ApiError::internal)?;
+        fs::write(temporary.path(), &data)
+            .await
+            .map_err(ApiError::internal)?;
+        temporary.persist(&cache).map_err(ApiError::internal)?;
+        data
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "private, max-age=3600"),
+        ],
+        data,
+    )
+        .into_response())
+}
+
+async fn save_version(
+    State(app): State<App>,
+    RoutePath(id): RoutePath<String>,
+    headers: HeaderMap,
+    Json(tracks): Json<CueTracks>,
+) -> Result<impl IntoResponse, ApiError> {
+    reject_cross_site(&headers)?;
+    let _permit = app.slot()?;
+    let started = Instant::now();
+    let parent = parse_id(&id)?;
+    let original = app.job_status(parent).await?;
+    if !original
+        .artifacts
+        .iter()
+        .any(|item| item.name == "source.srt")
+    {
+        return Err(ApiError::missing());
+    }
+    let working = tempfile::tempdir_in(&app.data).map_err(ApiError::internal)?;
+    let output = working.path().join("outputs");
+    fs::create_dir(&output).await.map_err(ApiError::internal)?;
+    let mut artifacts = Vec::new();
+    pipeline::write_tracks(&output, &tracks, &mut artifacts)
+        .await
+        .map_err(ApiError::input)?;
+    if let Some(video) = original
+        .artifacts
+        .iter()
+        .find(|item| item.name.starts_with("video."))
+    {
+        let from = app.data.join(parent.to_string()).join(&video.name);
+        fs::hard_link(from, output.join(&video.name))
+            .await
+            .map_err(ApiError::internal)?;
+        artifacts.push(pipeline::artifact(video.name.clone()));
+    }
+    let id = Uuid::new_v4();
+    let status = completed(id, Some(parent), artifacts, Timings::finished(started));
+    publish_job(working.path(), &app.data, id, &status)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok((StatusCode::CREATED, Json(status)))
 }
 
 async fn publish_job(
@@ -366,6 +717,13 @@ async fn read_field(mut field: Field<'_>) -> Result<String, ApiError> {
         .map_err(ApiError::input)
 }
 
+async fn read_number<T: std::str::FromStr>(field: Field<'_>) -> Result<T, ApiError> {
+    read_field(field)
+        .await?
+        .parse()
+        .map_err(|_| ApiError::input("form field must be a number"))
+}
+
 async fn read_flag(field: Field<'_>) -> Result<bool, ApiError> {
     match read_field(field).await?.as_str() {
         "true" => Ok(true),
@@ -391,6 +749,45 @@ async fn save_field(mut field: Field<'_>, path: &Path, limit: usize) -> Result<(
         return Err(ApiError::input("uploaded file is empty"));
     }
     file.flush().await.map_err(ApiError::internal)
+}
+
+#[derive(Serialize)]
+struct HistoryEntry {
+    id: String,
+    updated_ms: u64,
+    artifacts: Vec<String>,
+    parent_id: Option<String>,
+}
+
+async fn job_history(State(app): State<App>) -> Result<Json<Vec<HistoryEntry>>, ApiError> {
+    let mut directory = fs::read_dir(&app.data).await.map_err(ApiError::internal)?;
+    let mut entries = Vec::new();
+    while let Some(entry) = directory.next_entry().await.map_err(ApiError::internal)? {
+        let Ok(id) = Uuid::parse_str(&entry.file_name().to_string_lossy()) else {
+            continue;
+        };
+        let Ok(metadata) = fs::metadata(entry.path().join("status.json")).await else {
+            continue;
+        };
+        let updated = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+        entries.push((updated, id));
+    }
+    entries.sort_unstable_by_key(|entry| Reverse(entry.0));
+    let mut jobs = Vec::new();
+    for (elapsed, id) in entries.into_iter().take(50) {
+        if let Ok(status) = app.job_status(id).await {
+            jobs.push(HistoryEntry {
+                id: status.id,
+                updated_ms: elapsed.map_or(0, |time| time.as_millis() as u64),
+                artifacts: status.artifacts.into_iter().map(|item| item.name).collect(),
+                parent_id: status.parent_id,
+            });
+        }
+    }
+    Ok(Json(jobs))
 }
 
 async fn status(
@@ -421,6 +818,7 @@ async fn cancel(
 async fn artifact(
     State(app): State<App>,
     RoutePath((id, name)): RoutePath<(String, String)>,
+    request_headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let id = parse_id(&id)?;
     if !app
@@ -432,22 +830,63 @@ async fn artifact(
     {
         return Err(ApiError::missing());
     }
-    let file = fs::File::open(app.data.join(id.to_string()).join(&name))
+    let mut file = fs::File::open(app.data.join(id.to_string()).join(&name))
         .await
         .map_err(ApiError::internal)?;
     let metadata = file.metadata().await.map_err(ApiError::internal)?;
     let content_type = match name.rsplit_once('.').map(|(_, extension)| extension) {
         Some("srt") => "application/x-subrip",
+        Some("json") => "application/json",
         Some("vtt") => "text/vtt; charset=utf-8",
         Some("mp4" | "m4v") => "video/mp4",
         Some("mkv") => "video/x-matroska",
+        Some("mp3") => "audio/mpeg",
+        Some("m4a" | "aac") => "audio/mp4",
+        Some("opus" | "ogg") => "audio/ogg",
+        Some("wav") => "audio/wav",
+        Some("flac") => "audio/flac",
         Some("webm") => "video/webm",
         _ => "application/octet-stream",
     };
-    let mut response = Response::new(Body::from_stream(ReaderStream::new(file)));
+    let size = metadata.len();
+    let range = if let Some(value) = request_headers.get(header::RANGE) {
+        let parsed = value
+            .to_str()
+            .ok()
+            .and_then(|value| parse_range(value, size));
+        if parsed.is_none() {
+            let content_range = format!("bytes */{size}");
+            return Ok((
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [(header::CONTENT_RANGE, content_range)],
+            )
+                .into_response());
+        }
+        parsed
+    } else {
+        None
+    };
+    let (offset, length) = range.map_or((0, size), |(start, end)| (start, end - start + 1));
+    if offset != 0 {
+        file.seek(std::io::SeekFrom::Start(offset))
+            .await
+            .map_err(ApiError::internal)?;
+    }
+    let mut response = Response::new(Body::from_stream(ReaderStream::new(file.take(length))));
+    if range.is_some() {
+        *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+    }
     let headers = response.headers_mut();
+    if let Some((start, end)) = range {
+        headers.insert(
+            header::CONTENT_RANGE,
+            HeaderValue::from_str(&format!("bytes {start}-{end}/{size}"))
+                .map_err(ApiError::internal)?,
+        );
+    }
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(metadata.len()));
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -462,4 +901,22 @@ async fn artifact(
             .map_err(|error| ApiError::internal(anyhow!(error)))?,
     );
     Ok(response)
+}
+
+fn parse_range(value: &str, size: u64) -> Option<(u64, u64)> {
+    if size == 0 {
+        return None;
+    }
+    let (start, end) = value.strip_prefix("bytes=")?.split_once('-')?;
+    if start.is_empty() {
+        let count: u64 = end.parse().ok()?;
+        return (count > 0).then(|| (size.saturating_sub(count), size - 1));
+    }
+    let start: u64 = start.parse().ok()?;
+    let end = if end.is_empty() {
+        size - 1
+    } else {
+        end.parse::<u64>().ok()?.min(size - 1)
+    };
+    (start <= end).then_some((start, end))
 }
