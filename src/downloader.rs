@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -10,6 +12,10 @@ use url::Url;
 
 const DEFAULT_VIDEO_FORMAT: &str = "bv[height<=1080][vcodec^=avc1]+ba[ext=m4a]/b[height<=1080][vcodec^=avc1][acodec^=mp4a]/bv[height<=1080]+ba/b[height<=1080]/bv+ba/b/bv";
 const SOURCE_ERROR: &str = "Enter a single video link from YouTube, Bilibili, X, TikTok, Instagram, Douyin, Facebook, Xiaohongshu, Pinterest or Reddit";
+const MAX_DOWNLOAD: u64 = 1024 * 1024 * 1024;
+const MAX_COOKIE_FILE: u64 = 2 * 1024 * 1024;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(45);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -27,6 +33,21 @@ enum Platform {
 }
 
 impl Platform {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Youtube => "YouTube",
+            Self::Bilibili => "Bilibili",
+            Self::Douyin => "Douyin",
+            Self::X => "X",
+            Self::Tiktok => "TikTok",
+            Self::Instagram => "Instagram",
+            Self::Facebook => "Facebook",
+            Self::Xiaohongshu => "Xiaohongshu",
+            Self::Pinterest => "Pinterest",
+            Self::Reddit => "Reddit",
+        }
+    }
+
     fn extractors(self) -> &'static str {
         match self {
             Self::Youtube => "youtube,youtube:clip,youtube:tab,end",
@@ -69,23 +90,51 @@ pub fn normalize_video_url(raw: &str) -> Result<String> {
 }
 
 fn parse_source(value: &str) -> Result<Source> {
-    let input = value.trim();
-    let mut url = match Url::parse(input)
-        .ok()
-        .filter(|_| !input.chars().any(char::is_whitespace))
+    let input = value
+        .trim()
+        .trim_end_matches(['。', '，', '！', '）', '】', '」']);
+    ensure!(input.len() <= 4096, "{SOURCE_ERROR}");
+    if !input.contains(char::is_whitespace)
+        && let Ok(url) = Url::parse(input)
     {
-        Some(url) => url,
-        None => {
-            let mut links = input
-                .split_whitespace()
-                .filter_map(|part| part.strip_prefix("https://v.douyin.com/"))
-                .map(|part| part.trim_end_matches([')', ']', '）', '，', '。', '！', '!']))
-                .filter(|part| token(part.trim_end_matches('/')));
-            let link = links.next().context(SOURCE_ERROR)?;
-            ensure!(links.all(|candidate| candidate == link), "{SOURCE_ERROR}");
-            Url::parse(&format!("https://v.douyin.com/{link}")).context(SOURCE_ERROR)?
+        return parse_source_url(url);
+    }
+    let mut found: Option<Source> = None;
+    for (start, _) in input.match_indices("http") {
+        if input[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || "/?=&%#_-.@".contains(c))
+        {
+            continue;
         }
-    };
+        let part = input[start..]
+            .split(|c: char| {
+                c.is_whitespace()
+                    || matches!(
+                        c,
+                        '<' | '>' | '"' | '「' | '」' | '【' | '】' | '，' | '。' | '！' | '）'
+                    )
+            })
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches([')', ']', ',', '.', '!']);
+        if let Some(scheme) = part.split_once("://").map(|(scheme, _)| scheme)
+            && matches!(scheme, "http" | "https")
+            && let Ok(url) = Url::parse(part)
+            && let Ok(source) = parse_source_url(url)
+        {
+            if let Some(previous) = &found {
+                ensure!(previous.url == source.url, "{SOURCE_ERROR}");
+            } else {
+                found = Some(source);
+            }
+        }
+    }
+    found.context(SOURCE_ERROR)
+}
+
+fn parse_source_url(mut url: Url) -> Result<Source> {
     ensure!(
         matches!(url.scheme(), "http" | "https")
             && url.username().is_empty()
@@ -96,11 +145,21 @@ fn parse_source(value: &str) -> Result<Source> {
     let host = url.host_str().context(SOURCE_ERROR)?;
     let components: Vec<_> = url.path().trim_matches('/').split('/').collect();
     let (platform, short_link) = match (host, components.as_slice()) {
+        ("youtube.com" | "www.youtube.com" | "m.youtube.com", ["clip", id]) if token(id) => {
+            url = Url::parse(&format!("https://www.youtube.com/clip/{id}"))?;
+            (Platform::Youtube, false)
+        }
+        ("youtube-nocookie.com" | "www.youtube-nocookie.com", ["embed", id]) => {
+            url = Url::parse(&super::normalize_youtube_url(&format!(
+                "https://www.youtube.com/embed/{id}"
+            ))?)?;
+            (Platform::Youtube, false)
+        }
         (
             "youtu.be" | "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com",
             _,
         ) => {
-            let normalized = super::normalize_youtube_url(input).or_else(|error| {
+            let normalized = super::normalize_youtube_url(url.as_str()).or_else(|error| {
                 if host == "music.youtube.com" {
                     let mut alias = url.clone();
                     alias
@@ -160,17 +219,24 @@ fn parse_source(value: &str) -> Result<Source> {
         {
             (Platform::Instagram, false)
         }
-        ("v.douyin.com", [id]) if token(id) => (Platform::Douyin, true),
-        ("douyin.com" | "www.douyin.com", ["video", id]) if digits(id) => (Platform::Douyin, false),
+        ("v.douyin.com", [id]) if token(id) => {
+            url = Url::parse(&format!("https://v.douyin.com/{id}/"))?;
+            (Platform::Douyin, true)
+        }
+        ("douyin.com" | "www.douyin.com" | "m.douyin.com", ["video", id])
+        | ("iesdouyin.com" | "www.iesdouyin.com", ["share", "video", id])
+            if digits(id) =>
+        {
+            url = Url::parse(&format!("https://www.douyin.com/video/{id}"))?;
+            (Platform::Douyin, false)
+        }
         (
-            "douyin.com" | "www.douyin.com",
-            ["jingxuan"] | ["jingxuan", "search"] | ["jingxuan", "search", _],
+            "douyin.com" | "www.douyin.com" | "m.douyin.com",
+            ["jingxuan"] | ["jingxuan", "search"] | ["jingxuan", "search", _] | ["user", _],
         ) => {
-            let id = url
-                .query_pairs()
-                .find(|(key, value)| key == "modal_id" && digits(value))
-                .context(SOURCE_ERROR)?
-                .1;
+            let mut ids = url.query_pairs().filter(|(key, _)| key == "modal_id");
+            let id = ids.next().map(|(_, value)| value).context(SOURCE_ERROR)?;
+            ensure!(digits(&id) && ids.next().is_none(), "{SOURCE_ERROR}");
             url = Url::parse(&format!("https://www.douyin.com/video/{id}"))?;
             (Platform::Douyin, false)
         }
@@ -280,7 +346,7 @@ async fn resolve_source(value: &str) -> Result<Source> {
         None => {
             let client = reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(18))
+                .timeout(Duration::from_secs(8))
                 .build()
                 .context("Initialize platform link resolver")?;
             CLIENT.get_or_init(|| client)
@@ -292,7 +358,32 @@ async fn resolve_source(value: &str) -> Result<Source> {
             .get(source.url.clone())
             .send()
             .await
-            .context("Resolve the platform's short video link")?;
+            .map_err(|error| {
+                if error.is_timeout() {
+                    DownloadIssue::new(
+                        "timeout",
+                        format!(
+                            "Hết thời gian mở liên kết rút gọn {}.",
+                            source.platform.title()
+                        ),
+                    )
+                } else {
+                    DownloadIssue::new(
+                        "network",
+                        format!(
+                            "Không kết nối được với liên kết rút gọn {}.",
+                            source.platform.title()
+                        ),
+                    )
+                }
+            })?;
+        if response.status().as_u16() == 403 || response.status().as_u16() == 429 {
+            return Err(classify_failure(
+                source.platform,
+                &format!("HTTP Error {}", response.status().as_u16()),
+            )
+            .into());
+        }
         ensure!(
             response.status().is_redirection(),
             "Platform link did not redirect to a public video ({})",
@@ -338,6 +429,121 @@ pub struct DownloadProbe {
     pub height: Option<u32>,
     pub formats: Vec<DownloadFormat>,
     pub options: Vec<DownloadOption>,
+}
+
+#[derive(Debug)]
+pub struct DownloadIssue {
+    pub code: &'static str,
+    message: String,
+}
+
+impl DownloadIssue {
+    fn new(code: &'static str, message: String) -> Self {
+        Self { code, message }
+    }
+}
+
+impl std::fmt::Display for DownloadIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for DownloadIssue {}
+
+fn classify_failure(platform: Platform, details: &str) -> DownloadIssue {
+    let name = platform.title();
+    let details = details.to_ascii_lowercase();
+    let (code, message) = if details.contains("proxy") && details.contains("403") {
+        (
+            "proxy_denied",
+            format!("Proxy của máy chủ chặn kết nối tới {name} (HTTP 403)."),
+        )
+    } else if details.contains("fresh cookies")
+        || details.contains("sign in")
+        || details.contains("login required")
+        || details.contains("authentication required")
+        || details.contains("invalid netscape")
+    {
+        (
+            "session_required",
+            format!(
+                "{name} yêu cầu phiên hợp lệ. Cấu hình tệp cookie Netscape mới của phiên bạn được phép dùng qua {}.",
+                platform.cookies_variable()
+            ),
+        )
+    } else if details.contains("http error 429")
+        || details.contains("http error 412")
+        || details.contains("too many requests")
+    {
+        (
+            "rate_limited",
+            format!("{name} đang giới hạn yêu cầu. Hãy thử lại sau."),
+        )
+    } else if details.contains("http error 403")
+        || details.contains("access denied")
+        || details.contains("not available in your country")
+    {
+        (
+            "platform_denied",
+            format!(
+                "{name} hoặc máy chủ tệp từ chối truy cập. Kiểm tra quyền xem video và thử phân tích lại liên kết."
+            ),
+        )
+    } else if details.contains("private video")
+        || details.contains("video unavailable")
+        || details.contains("http error 404")
+        || details.contains("has been removed")
+    {
+        (
+            "video_unavailable",
+            format!("Không tìm thấy video khả dụng trên {name}. Kiểm tra liên kết và quyền xem."),
+        )
+    } else if details.contains("requested format is not available") {
+        (
+            "format_unavailable",
+            format!(
+                "Định dạng đã chọn không còn khả dụng trên {name}. Hãy phân tích lại và chọn định dạng khác."
+            ),
+        )
+    } else if details.contains("timed out")
+        || details.contains("temporarily unavailable")
+        || details.contains("name resolution")
+        || details.contains("http error 5")
+    {
+        (
+            "network",
+            format!("Không tải được từ {name} do lỗi kết nối hoặc dịch vụ. Hãy thử lại sau."),
+        )
+    } else {
+        (
+            "extractor_failed",
+            format!("Không đọc được video từ {name}. Kiểm tra liên kết và bản yt-dlp đang dùng."),
+        )
+    };
+    DownloadIssue::new(code, message)
+}
+
+async fn run_downloader(
+    mut command: Command,
+    platform: Platform,
+    limit: Duration,
+) -> Result<Output> {
+    command.stdin(Stdio::null()).kill_on_drop(true);
+    let output = tokio::time::timeout(limit, command.output())
+        .await
+        .map_err(|_| DownloadIssue::new("timeout", format!("Đã hết thời gian chờ tải từ {}.", platform.title())))?
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                DownloadIssue::new("missing_tool", "Chưa tìm thấy yt-dlp. Cài bản yt-dlp[default] hoặc cấu hình OPENCREATOR_YTDLP_PATH trên máy chủ.".into())
+            } else {
+                DownloadIssue::new("runtime_unavailable", "Máy chủ không khởi chạy được yt-dlp. Kiểm tra quyền chạy và cấu hình bộ tải.".into())
+            }
+        })?;
+    if !output.status.success() {
+        return Err(classify_failure(platform, &String::from_utf8_lossy(&output.stderr)).into());
+    }
+    Ok(output)
 }
 
 #[derive(Serialize)]
@@ -668,7 +874,7 @@ async fn probe_source(source: &Source, requested_url: &str) -> Result<DownloadPr
         },
     ]);
     command.arg("--").arg(source.url.as_str());
-    let output = super::run(command, "yt-dlp", "Analyze public video formats").await?;
+    let output = run_downloader(command, source.platform, PROBE_TIMEOUT).await?;
     let mut raw: RawProbe =
         serde_json::from_slice(&output.stdout).context("yt-dlp returned an invalid format list")?;
     let (formats, options) = if let Some(entries) = raw.entries.take() {
@@ -864,7 +1070,8 @@ pub async fn preferred_captions(
 }
 
 fn yt_dlp(source: &Source) -> Result<(Command, Option<tempfile::NamedTempFile>)> {
-    let mut command = Command::new("yt-dlp");
+    let program = std::env::var_os("OPENCREATOR_YTDLP_PATH").unwrap_or_else(|| "yt-dlp".into());
+    let mut command = Command::new(program);
     command.args([
         "--ignore-config",
         "--no-plugin-dirs",
@@ -878,7 +1085,14 @@ fn yt_dlp(source: &Source) -> Result<(Command, Option<tempfile::NamedTempFile>)>
         "--js-runtimes",
         "node",
         "--socket-timeout",
-        "30",
+        "20",
+        "--retries",
+        "2",
+        "--fragment-retries",
+        "2",
+        "--extractor-retries",
+        "1",
+        "--abort-on-unavailable-fragments",
         "--use-extractors",
         source.platform.extractors(),
     ]);
@@ -889,12 +1103,27 @@ fn yt_dlp(source: &Source) -> Result<(Command, Option<tempfile::NamedTempFile>)>
     }
     let cookie_file =
         if let Some(cookie_path) = std::env::var_os(source.platform.cookies_variable()) {
-            let mut input = std::fs::File::open(cookie_path)
-                .context("Open the configured platform cookie file")?;
+            let invalid = || {
+                DownloadIssue::new(
+                    "cookie_file_invalid",
+                    format!(
+                        "Hãy kiểm tra tệp cookie Netscape đọc được, tối đa 2 MiB, tại {}.",
+                        source.platform.cookies_variable()
+                    ),
+                )
+            };
+            let metadata = std::fs::metadata(&cookie_path).map_err(|_| invalid())?;
+            if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_COOKIE_FILE {
+                return Err(invalid().into());
+            }
+            let input = std::fs::File::open(cookie_path).map_err(|_| invalid())?;
             let mut copy = tempfile::NamedTempFile::new()
                 .context("Create a private copy of the platform cookies")?;
-            std::io::copy(&mut input, copy.as_file_mut())
-                .context("Copy the configured platform cookies")?;
+            let bytes = std::io::copy(&mut input.take(MAX_COOKIE_FILE + 1), copy.as_file_mut())
+                .map_err(|_| invalid())?;
+            if bytes == 0 || bytes > MAX_COOKIE_FILE {
+                return Err(invalid().into());
+            }
             command.arg("--cookies").arg(copy.path());
             Some(copy)
         } else {
@@ -909,17 +1138,34 @@ async fn download_media(
     selection: Option<&DownloadOption>,
     caption_pattern: Option<&str>,
 ) -> Result<PathBuf> {
+    if selection
+        .and_then(|option| option.estimated_bytes)
+        .is_some_and(|size| size > MAX_DOWNLOAD)
+    {
+        return Err(DownloadIssue::new(
+            "file_too_large",
+            "Định dạng đã chọn vượt giới hạn 1 GiB. Hãy chọn độ phân giải thấp hơn.".into(),
+        )
+        .into());
+    }
     let dir = tokio::fs::canonicalize(dir)
         .await
         .context("Resolve the download directory")?;
     let (mut command, _cookies) = yt_dlp(source)?;
     let playlist_index = selection.and_then(|item| item.playlist_index).unwrap_or(1);
+    if source.platform == Platform::Bilibili {
+        command.args(["--http-chunk-size", "1M"]);
+    }
     command
         .args(["--playlist-items", &playlist_index.to_string()])
         .args([
             "--no-simulate",
             "--concurrent-fragments",
             "4",
+            "--max-filesize",
+            "1G",
+            "--match-filters",
+            "!is_live",
             "--print",
             "after_move:filepath",
             "--output",
@@ -963,6 +1209,10 @@ async fn download_media(
             ]);
         }
         None => {
+            if source.platform == Platform::Bilibili {
+                // A video can advertise DASH streams that its CDN rejects. Pick a playable pair.
+                command.arg("--check-formats");
+            }
             command.args([
                 "--format",
                 DEFAULT_VIDEO_FORMAT,
@@ -976,17 +1226,29 @@ async fn download_media(
         subtitle_args(&mut command, pattern);
     }
     command.arg("--").arg(source.url.as_str());
-    let output = super::run(command, "yt-dlp", "Download the selected media").await?;
+    let output = run_downloader(command, source.platform, DOWNLOAD_TIMEOUT).await?;
     let stdout = std::str::from_utf8(&output.stdout).context("Read the download result")?;
     let mut reported = stdout.lines().filter(|line| !line.is_empty());
-    let path = reported
-        .next()
-        .context("yt-dlp did not report a downloaded file")?;
+    let path = reported.next().ok_or_else(|| {
+        DownloadIssue::new(
+            "no_media",
+            "Không có tệp hoàn tất. Hãy kiểm tra video đã phát xong và chọn định dạng dưới 1 GiB."
+                .into(),
+        )
+    })?;
     ensure!(
         reported.next().is_none(),
         "yt-dlp reported more than one downloaded file"
     );
-    validated_path(&dir, dir.join(path)).await
+    let path = validated_path(&dir, dir.join(path)).await?;
+    if tokio::fs::metadata(&path).await?.len() > MAX_DOWNLOAD {
+        return Err(DownloadIssue::new(
+            "file_too_large",
+            "Tệp tải vượt giới hạn 1 GiB. Hãy chọn độ phân giải thấp hơn.".into(),
+        )
+        .into());
+    }
+    Ok(path)
 }
 
 async fn download_caption(source: &Source, dir: &Path, option: &DownloadOption) -> Result<PathBuf> {
@@ -1018,7 +1280,7 @@ async fn download_caption(source: &Source, dir: &Path, option: &DownloadOption) 
         .arg(staging.path())
         .arg("--")
         .arg(source.url.as_str());
-    super::run(command, "yt-dlp", "Download the selected native subtitles").await?;
+    run_downloader(command, source.platform, PROBE_TIMEOUT).await?;
     let mut entries = tokio::fs::read_dir(staging.path()).await?;
     let mut matching = None;
     while let Some(entry) = entries.next_entry().await? {
@@ -1073,4 +1335,92 @@ async fn validated_path(dir: &Path, path: PathBuf) -> Result<PathBuf> {
         "yt-dlp returned an empty download"
     );
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonicalizes_shared_video_links() {
+        let inputs = [
+            (
+                "https://www.youtube-nocookie.com/embed/g-bepPPPNE8?rel=0",
+                "https://www.youtube.com/watch?v=g-bepPPPNE8",
+            ),
+            (
+                "https://www.youtube.com/clip/UgkxExample-ABC?si=tracking",
+                "https://www.youtube.com/clip/UgkxExample-ABC",
+            ),
+            (
+                "Xem thử https://youtu.be/g-bepPPPNE8?si=tracking",
+                "https://www.youtube.com/watch?v=g-bepPPPNE8",
+            ),
+            (
+                "https://m.bilibili.com/video/BV1bK411W797?p=2&share_source=copy_web",
+                "https://www.bilibili.com/video/BV1bK411W797?p=2",
+            ),
+            (
+                "复制打开抖音，https://v.douyin.com/Example_1/?foo=1 复制链接。",
+                "https://v.douyin.com/Example_1/",
+            ),
+            (
+                "https://www.iesdouyin.com/share/video/7711292373691219880/",
+                "https://www.douyin.com/video/7711292373691219880",
+            ),
+            (
+                "https://www.douyin.com/user/Example?modal_id=7711292373691219880",
+                "https://www.douyin.com/video/7711292373691219880",
+            ),
+        ];
+        for (input, canonical) in inputs {
+            assert_eq!(normalize_video_url(input).unwrap(), canonical);
+        }
+    }
+
+    #[test]
+    fn rejects_collections_mixed_links_and_ambiguous_parts() {
+        for input in [
+            "https://www.youtube.com/playlist?list=example",
+            "https://www.bilibili.com/video/BV1bK411W797?p=1&p=2",
+            "https://www.douyin.com/user/Example",
+            "https://www.douyin.com/user/Example?modal_id=1&modal_id=2",
+            "Link https://www.douyin.com/video/1 và https://www.douyin.com/video/2",
+            "Link https://example.com/?next=https://www.douyin.com/video/1",
+            "https://v.douyin.com@127.0.0.1/Example",
+        ] {
+            assert!(normalize_video_url(input).is_err(), "{input}");
+        }
+    }
+
+    #[test]
+    fn distinguishes_network_block_from_platform_session_and_hides_diagnostics() {
+        for (platform, diagnostic, code) in [
+            (
+                Platform::Youtube,
+                "ProxyError: tunnel failed: 403 Forbidden",
+                "proxy_denied",
+            ),
+            (
+                Platform::Douyin,
+                "ERROR: Fresh cookies (not necessarily logged in) are needed",
+                "session_required",
+            ),
+            (
+                Platform::Bilibili,
+                "ERROR: HTTP Error 403: Forbidden",
+                "platform_denied",
+            ),
+            (
+                Platform::Bilibili,
+                "ERROR: HTTP Error 412: Precondition Failed",
+                "rate_limited",
+            ),
+        ] {
+            let diagnostic = format!("{diagnostic} PRIVATE-FIXTURE");
+            let issue = classify_failure(platform, &diagnostic);
+            assert_eq!(issue.code, code);
+            assert!(!issue.to_string().contains("PRIVATE-FIXTURE"));
+        }
+    }
 }

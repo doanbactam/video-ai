@@ -15,8 +15,8 @@ use crate::render::{Segment, seconds};
 #[path = "downloader.rs"]
 mod downloader;
 pub use downloader::{
-    DownloadProbe, download, download_from_probe, download_selected, download_with_captions,
-    normalize_video_url, preferred_captions, probe,
+    DownloadIssue, DownloadProbe, download, download_from_probe, download_selected,
+    download_with_captions, normalize_video_url, preferred_captions, probe,
 };
 
 const VIDEO_DEMUXERS: &str = "mov,matroska,webm,avi,mpegts,mpeg,flv,ogg";

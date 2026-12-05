@@ -154,6 +154,16 @@ impl Service {
                 let args: Start = parse(args)?;
                 self.start(args).await
             }
+            "inspect_video" => {
+                let args: Inspect = parse(args)?;
+                let url = media::normalize_video_url(&args.url)?;
+                self.json(
+                    self.client
+                        .post(format!("{}/api/downloads/probe", self.base))
+                        .json(&json!({ "url": url })),
+                )
+                .await
+            }
             "get_job" => {
                 let args: Job = parse(args)?;
                 let mut result = self
@@ -247,6 +257,10 @@ impl Service {
             !args.download_only || (args.url.is_some() && args.caption_path.is_none()),
             "download_only requires a URL without a caption file"
         );
+        ensure!(
+            args.download_option.is_none() || args.download_only,
+            "download_option requires download_only"
+        );
         let mut form = Form::new();
         if let Some(url) = args.url {
             form = form.text("input_url", media::normalize_video_url(&url)?);
@@ -264,6 +278,9 @@ impl Service {
             form = form.text("target", target);
         }
         form = form.text("download_only", args.download_only.to_string());
+        if let Some(option) = args.download_option {
+            form = form.text("download_option", option);
+        }
         let mut result = self
             .json(
                 self.client
@@ -406,6 +423,13 @@ struct Start {
     target: Option<String>,
     #[serde(default)]
     download_only: bool,
+    download_option: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Inspect {
+    url: String,
 }
 
 #[derive(Deserialize)]
@@ -470,16 +494,23 @@ fn tools() -> Vec<Value> {
         json!({
             "name":name, "description":description,
             "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
-            "annotations":{"readOnlyHint":read_only,"destructiveHint":false,"idempotentHint":read_only,"openWorldHint":name=="start_job"}
+            "annotations":{"readOnlyHint":read_only,"destructiveHint":false,"idempotentHint":read_only,"openWorldHint":matches!(name, "start_job" | "inspect_video")}
         })
     };
     vec![
         tool(
             "start_job",
-            "Queue a download, transcription, or subtitle translation. Poll get_job for results. A local file path is relative to the configured input directory.",
-            json!({"url":field(),"media_path":field(),"caption_path":field(),"source":field(),"target":field(),"download_only":{"type":"boolean"}}),
+            "Queue a download, transcription, or translation. To download a specific format, pass download_only and an option ID from inspect_video. Poll get_job for results. A local path is relative to the configured input directory.",
+            json!({"url":field(),"media_path":field(),"caption_path":field(),"source":field(),"target":field(),"download_only":{"type":"boolean"},"download_option":field()}),
             &[],
             false,
+        ),
+        tool(
+            "inspect_video",
+            "List available download formats for a single supported video link or share text.",
+            json!({"url":field()}),
+            &["url"],
+            true,
         ),
         tool(
             "get_job",

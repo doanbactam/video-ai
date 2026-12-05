@@ -660,7 +660,31 @@ async fn probe(
         return Ok(Json(probe.as_ref()).into_response());
     }
     let _permit = app.slot()?;
-    let probe = Arc::new(media::probe(&key).await.map_err(ApiError::input)?);
+    let probe = match media::probe(&key).await {
+        Ok(probe) => Arc::new(probe),
+        Err(error) => {
+            if let Some(issue) = error.downcast_ref::<media::DownloadIssue>() {
+                let status = match issue.code {
+                    "session_required" | "platform_denied" => StatusCode::FORBIDDEN,
+                    "rate_limited" => StatusCode::TOO_MANY_REQUESTS,
+                    "video_unavailable" => StatusCode::NOT_FOUND,
+                    "timeout" => StatusCode::GATEWAY_TIMEOUT,
+                    "missing_tool" | "runtime_unavailable" | "cookie_file_invalid" => {
+                        StatusCode::SERVICE_UNAVAILABLE
+                    }
+                    _ => StatusCode::BAD_GATEWAY,
+                };
+                return Ok((
+                    status,
+                    Json(serde_json::json!({
+                        "code": issue.code, "error": issue.to_string()
+                    })),
+                )
+                    .into_response());
+            }
+            return Err(ApiError::input(error));
+        }
+    };
     app.save_probe(key, probe.clone());
     Ok(Json(probe.as_ref()).into_response())
 }

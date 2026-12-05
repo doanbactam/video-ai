@@ -19,6 +19,12 @@ Mở `http://127.0.0.1:3000/`. Máy chủ lắng nghe trên loopback theo mặc 
 
 Bộ tải hỗ trợ liên kết đơn từ YouTube, Bilibili, X, TikTok, Instagram, Douyin, Facebook, Xiaohongshu, Pinterest và Reddit. Khả năng tải phụ thuộc quyền truy cập của từng nền tảng và phiên bản extractor. Chế độ phân tích trả ID tùy chọn tải video, âm thanh hoặc phụ đề. Có thể cấu hình tệp cookie Netscape của tài khoản do mình quản lý qua `OPENCREATOR_YTDLP_COOKIES_<PLATFORM>`, ví dụ `OPENCREATOR_YTDLP_COOKIES_BILIBILI`.
 
+- **YouTube** hỗ trợ link video, Shorts, Clip và link nhúng. Cài `python -m pip install -U 'yt-dlp[default]'` và Node.js 22 trở lên. Nếu yt-dlp nằm ngoài `PATH`, đặt `OPENCREATOR_YTDLP_PATH` thành đường dẫn tới executable.
+- **Bilibili** hỗ trợ link `BV` / `av`, link `b23.tv` và số phần `?p=2`. Bộ tải ghép video và audio DASH, nhận dữ liệu qua các yêu cầu HTTP theo đoạn và kiểm tra khả năng đọc định dạng ở chế độ tự động.
+- **Douyin** hỗ trợ nội dung chia sẻ có URL, link rút gọn và link video trực tiếp. Nếu nền tảng yêu cầu phiên mới, cấu hình tệp Netscape của phiên được phép dùng qua `OPENCREATOR_YTDLP_COOKIES_DOUYIN` trên máy chủ; ứng dụng chỉ đọc một bản sao tạm.
+
+Trên web, bật **Chỉ tải xuống** rồi chọn **Xem định dạng khả dụng**. Bộ tải giới hạn tệp kết quả ở 1 GiB. Các hạn chế truy cập được báo theo nguồn, chẳng hạn proxy, máy chủ tệp hoặc phiên đăng nhập.
+
 ```sh
 # Xem các định dạng tải
 ./target/release/opencreator inspect --input 'https://www.youtube.com/watch?v=g-bepPPPNE8'
@@ -132,7 +138,8 @@ Trong phiên Codex có kết nối MCP, có thể yêu cầu: “Dịch `video.m
 
 | Công cụ | Chức năng |
 | --- | --- |
-| `start_job` | Xếp tác vụ tải, nhận dạng hoặc dịch. Có thể dùng tệp phụ đề có sẵn để bỏ qua nhận dạng. |
+| `inspect_video` | Phân tích một liên kết hoặc nội dung chia sẻ và liệt kê định dạng tải khả dụng. |
+| `start_job` | Xếp tác vụ tải, nhận dạng hoặc dịch. Để tải một định dạng cụ thể, dùng `download_only` và `download_option` lấy từ `inspect_video`. |
 | `get_job` | Xem tiến độ, lỗi và liên kết tải kết quả. |
 | `get_cues` | Đọc từng trang phụ đề gốc và dịch cùng mốc thời gian. |
 | `save_revision` | Sửa văn bản theo chỉ số cue và tạo phiên bản mới, giữ mốc thời gian. |

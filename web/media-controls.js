@@ -37,6 +37,7 @@ const mediaControls = (() => {
     currentMode = mode;
     currentAudio = audioOnly;
     find("download-options").hidden = !downloadOnly;
+    if (!downloadOnly && activeProbe) clearFormats();
     find("native-captions-row").hidden = mode !== "url";
     find("render-layout-row").hidden = mode === "captions" || audioOnly;
     find("render-title-row").hidden = mode === "captions" || audioOnly || layout.value !== "vertical";
@@ -73,8 +74,8 @@ const mediaControls = (() => {
   inspect.addEventListener("click", async () => {
     clearFormats();
     const url = link.value.trim();
-    if (!url || !link.checkValidity()) {
-      status.textContent = "Nhập liên kết video hợp lệ.";
+    if (!url) {
+      status.textContent = "Dán liên kết video để xem định dạng.";
       link.focus();
       return;
     }
@@ -87,8 +88,8 @@ const mediaControls = (() => {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url }), signal: controller.signal,
       });
-      const value = await response.json();
-      if (!response.ok) throw new Error(value.error || "Không đọc được định dạng.");
+      const value = await response.json().catch(() => null);
+      if (!response.ok || !value) throw new Error(value?.error || "Không đọc được định dạng.");
       if (activeProbe !== controller) return;
       const groups = new Map();
       for (const option of value.options || []) {

@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import signal
 import subprocess
+import sys
 import tempfile
 from threading import Thread
 from urllib.request import urlopen
@@ -55,12 +56,13 @@ class ModelHandler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def service(binary, data):
+def service(binary, data, downloader, cookies):
     with ThreadingHTTPServer(("127.0.0.1", 0), ModelHandler) as model:
         Thread(target=model.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{model.server_port}/v1"
         env = dict(os.environ, TRANSLATION_BASE_URL=url, TTS_BASE_URL=url,
-                   TRANSLATION_API_KEY="", TTS_API_KEY="", ASR_ENGINE="openai")
+                   TRANSLATION_API_KEY="", TTS_API_KEY="", ASR_ENGINE="openai",
+                   OPENCREATOR_YTDLP_PATH=str(downloader), OPENCREATOR_YTDLP_COOKIES_DOUYIN=str(cookies))
         env["NO_PROXY"] = ",".join(filter(None, [env.get("NO_PROXY"), "127.0.0.1"]))
         env["no_proxy"] = env["NO_PROXY"]
         with subprocess.Popen(
@@ -93,7 +95,7 @@ async def exercise(binary, work, address):
             init = await session.initialize()
             assert init.serverInfo.name == "opencreator"
             tools = {tool.name for tool in (await session.list_tools()).tools}
-            assert tools == {"start_job", "get_job", "get_cues", "save_revision", "export_video"}
+            assert tools == {"start_job", "inspect_video", "get_job", "get_cues", "save_revision", "export_video"}
 
             async def call(name, args, rejected=False):
                 result = await session.call_tool(name, args)
@@ -112,6 +114,25 @@ async def exercise(binary, work, address):
 
             for path in ("../outside.srt", "outside-link.srt"):
                 await call("start_job", {"caption_path": path}, rejected=True)
+
+            for platform, url in (
+                ("youtube", "Xem thử https://youtu.be/BaW_jenozKc?si=share"),
+                ("bilibili", "https://m.bilibili.com/video/BV1bK411W797?p=2"),
+                ("douyin", "复制链接 https://www.iesdouyin.com/share/video/123456789/"),
+            ):
+                found = await call("inspect_video", {"url": url})
+                assert found["platform"] == platform
+                assert found["options"][0]["id"] == "video-18"
+                queued = await call("start_job", {
+                    "url": url, "download_only": True, "download_option": found["options"][0]["id"],
+                })
+                download = await wait(queued["id"])
+                attachment = next(item for item in download["artifacts"] if item["name"] == "video.mp4")
+                with urlopen(attachment["download_url"], timeout=6) as response:
+                    assert response.read() == (work / "clip.mp4").read_bytes()
+
+            denied = await call("inspect_video", {"url": "https://youtu.be/g-bepPPPNE8"}, rejected=True)
+            assert "502" in denied and "proxy" in denied.lower() and "PRIVATE-FIXTURE" not in denied
 
             initial = await call("start_job", {
                 "media_path": "clip.mp4", "caption_path": "source.srt", "source": "zh", "target": "vi",
@@ -213,9 +234,39 @@ def main():
             "-vf", "drawbox=x=0:y=162:w=iw:h=18:color=red:t=fill",
             "-c:v", "libx264", uploads / "clip.mp4",
         ], check=True)
-        with service(binary, root / "data") as address:
+        downloader = root / "mock-yt-dlp"
+        downloader.write_text(f"#!{sys.executable}\n" + """import json, pathlib, shutil, sys
+from urllib.parse import urlsplit
+
+args = sys.argv[1:]
+url = urlsplit(args[-1])
+if url.hostname == "www.youtube.com" and "g-bepPPPNE8" in url.query:
+    print("ERROR: ProxyError: Tunnel connection failed: 403 Forbidden PRIVATE-FIXTURE", file=sys.stderr)
+    sys.exit(1)
+if url.hostname == "www.bilibili.com":
+    assert url.query == "p=2"
+    if "--simulate" not in args:
+        assert args[args.index("--http-chunk-size") + 1] == "1M"
+if url.hostname == "www.douyin.com":
+    assert url.path == "/video/123456789"
+    cookie = pathlib.Path(args[args.index("--cookies") + 1])
+    assert cookie.name != "cookies.txt" and cookie.read_text().startswith("# Netscape HTTP Cookie File")
+if "--simulate" in args:
+    print(json.dumps({"id": "fixture", "title": "Format fixture", "formats": [{
+        "format_id": "18", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a", "width": 320, "height": 180
+    }]}))
+else:
+    assert args[args.index("--format") + 1] == "18"
+    dest = pathlib.Path(args[args.index("--paths") + 1]) / "source.mp4"
+    shutil.copyfile(pathlib.Path(__file__).parent / "uploads" / "clip.mp4", dest)
+    print(dest)
+""")
+        downloader.chmod(0o700)
+        cookies = root / "cookies.txt"
+        cookies.write_text("# Netscape HTTP Cookie File\n")
+        with service(binary, root / "data", downloader, cookies) as address:
             asyncio.run(asyncio.wait_for(exercise(binary, uploads, address), timeout=45))
-    print("MCP upload, translation, revision, soft and burned exports, dubbing, segment bounds and hard subtitle crop passed.")
+    print("MCP download inspection and exact-format downloads on three platforms, upload, translation, revision, dubbing and video exports passed.")
 
 
 if __name__ == "__main__":
