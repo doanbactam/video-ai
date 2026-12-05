@@ -164,7 +164,12 @@ impl App {
         };
         let result = match result {
             Some(Ok(outcome)) if !job.cancel.is_cancelled() => {
-                let status = completed(id, None, outcome.artifacts, outcome.timings_ms);
+                let parent = job
+                    .snapshot()
+                    .parent_id
+                    .as_deref()
+                    .and_then(|value| Uuid::parse_str(value).ok());
+                let status = completed(id, parent, outcome.artifacts, outcome.timings_ms);
                 publish_status(working.path().join("outputs"), &self.data, id, &status)
                     .await
                     .map(|()| status)
@@ -370,6 +375,10 @@ pub async fn serve(bind: SocketAddr, data: PathBuf, concurrency: usize) -> anyho
         .route("/api/jobs/{id}/artifacts/{name}", get(artifact))
         .route("/api/jobs/{id}/cues", get(cues))
         .route("/api/jobs/{id}/waveform", get(waveform))
+        .route(
+            "/api/jobs/{id}/exports",
+            axum::routing::post(export_video).layer(DefaultBodyLimit::max(4096)),
+        )
         .route(
             "/api/jobs/{id}/versions",
             axum::routing::post(save_version).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
@@ -779,6 +788,87 @@ async fn save_version(
         .await
         .map_err(ApiError::internal)?;
     Ok((StatusCode::CREATED, Json(status)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ExportMode {
+    Soft,
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ExportTrack {
+    Source,
+    Translated,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportInput {
+    mode: ExportMode,
+    track: Option<ExportTrack>,
+    title: Option<String>,
+}
+
+async fn export_video(
+    State(app): State<App>,
+    RoutePath(parent): RoutePath<String>,
+    headers: HeaderMap,
+    Json(input): Json<ExportInput>,
+) -> Result<impl IntoResponse, ApiError> {
+    reject_cross_site(&headers)?;
+    let parent = parse_id(&parent)?;
+    let original = app.job_status(parent).await?;
+    let video = original
+        .artifacts
+        .iter()
+        .find(|item| item.name.starts_with("video."))
+        .ok_or_else(|| ApiError::input("this job has no source video"))?;
+    let has_translated = original
+        .artifacts
+        .iter()
+        .any(|item| item.name == "translated.srt");
+    let track = match input.track {
+        Some(ExportTrack::Source) => "source.srt",
+        Some(ExportTrack::Translated) => "translated.srt",
+        None if has_translated => "translated.srt",
+        None => "source.srt",
+    };
+    if !original.artifacts.iter().any(|item| item.name == track) {
+        return Err(ApiError::input(
+            "the requested subtitle track is unavailable",
+        ));
+    }
+
+    let directory = app.data.join(parent.to_string());
+    let mut request = Request::new(Input::Local {
+        path: directory.join(&video.name),
+        publish: false,
+    });
+    request.captions = Some(directory.join(track));
+    request.title = input.title;
+    match input.mode {
+        ExportMode::Soft => request.embed = true,
+        ExportMode::Horizontal => request.layout = Some(Layout::Horizontal),
+        ExportMode::Vertical => request.layout = Some(Layout::Vertical),
+    }
+    request.validate().map_err(ApiError::input)?;
+    let permit = app.slot()?;
+    let working = tempfile::Builder::new()
+        .prefix("export-")
+        .tempdir_in(&app.data)
+        .map_err(ApiError::internal)?;
+    let id = Uuid::new_v4();
+    let job = app.begin_job(id);
+    job.status.lock().unwrap().parent_id = Some(parent.to_string());
+    let status = job.snapshot();
+    tokio::spawn(async move {
+        let _ = app.run_job(id, job, request, working, permit).await;
+    });
+    Ok((StatusCode::ACCEPTED, Json(status)))
 }
 
 async fn publish_job(

@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Check the MCP flow with the official Python MCP client and real FFmpeg."""
+import argparse
+import asyncio
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import tempfile
+from threading import Thread
+from urllib.request import urlopen
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+class TranslationHandler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        assert self.path == "/v1/chat/completions"
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        prompt = json.loads(request["messages"][-1]["content"])
+        assert prompt["target_language"] == "vi"
+        cues = [
+            {"id": cue["id"], "text": "Bản dịch thử."}
+            for cue in prompt["cues"]
+        ]
+        response = json.dumps({"choices": [{"message": {"content": json.dumps({
+            "translations": cues,
+        })}, "finish_reason": "stop"}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
+    def log_message(self, *_):
+        pass
+
+
+@contextmanager
+def service(binary, data):
+    with ThreadingHTTPServer(("127.0.0.1", 0), TranslationHandler) as model:
+        Thread(target=model.serve_forever, daemon=True).start()
+        env = dict(os.environ, TRANSLATION_BASE_URL=f"http://127.0.0.1:{model.server_port}/v1",
+                   TRANSLATION_API_KEY="", ASR_ENGINE="openai")
+        env["NO_PROXY"] = ",".join(filter(None, [env.get("NO_PROXY"), "127.0.0.1"]))
+        env["no_proxy"] = env["NO_PROXY"]
+        with subprocess.Popen(
+            [binary, "serve", "--bind", "127.0.0.1:0", "--data", data],
+            env=env, stderr=subprocess.PIPE, text=True,
+        ) as process:
+            try:
+                for line in process.stderr:
+                    if match := re.fullmatch(r"Listening on http://(127\.0\.0\.1:\d+)\n", line):
+                        yield match[1]
+                        break
+                else:
+                    raise RuntimeError("OpenCreator did not start")
+            finally:
+                if process.poll() is None:
+                    process.send_signal(signal.SIGINT)
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                model.shutdown()
+
+
+async def exercise(binary, work, address):
+    params = StdioServerParameters(command=str(binary), args=[
+        "mcp", "--server", address, "--input-dir", str(work),
+    ])
+    async with stdio_client(params) as (reader, writer):
+        async with ClientSession(reader, writer) as session:
+            init = await session.initialize()
+            assert init.serverInfo.name == "opencreator"
+            tools = {tool.name for tool in (await session.list_tools()).tools}
+            assert tools == {"start_job", "get_job", "get_cues", "save_revision", "export_video"}
+
+            async def call(name, args, rejected=False):
+                result = await session.call_tool(name, args)
+                assert bool(result.isError) == rejected, result
+                text = result.content[0].text
+                return text if rejected else json.loads(text)
+
+            async def wait(job):
+                for _ in range(100):
+                    result = await call("get_job", {"job_id": job})
+                    if result["stage"] in ("done", "failed", "cancelled"):
+                        assert result["stage"] == "done", result
+                        return result
+                    await asyncio.sleep(0.05)
+                raise TimeoutError(job)
+
+            for path in ("../outside.srt", "outside-link.srt"):
+                await call("start_job", {"caption_path": path}, rejected=True)
+
+            initial = await call("start_job", {
+                "media_path": "clip.mp4", "caption_path": "source.srt", "source": "zh", "target": "vi",
+            })
+            original = initial["id"]
+            await wait(original)
+            result = await call("get_cues", {"job_id": original, "limit": 1})
+            first = result["cues"][0]
+            assert first["source"]["text"] == "你好。" and first["translated"]["text"] == "Bản dịch thử."
+            assert result["next_offset"] == 1
+            assert (await call("get_cues", {"job_id": original, "offset": 1}))["next_offset"] is None
+            await call("save_revision", {"job_id": original, "edits": [{"index": 200, "translated": "Lỗi."}]}, rejected=True)
+            revision = await call("save_revision", {
+                "job_id": original, "edits": [{"index": 0, "translated": "Xin chào."}],
+            })
+            assert revision["parent_id"] == original
+            edited = (await call("get_cues", {"job_id": revision["id"]}))["cues"][0]
+            assert edited["translated"]["start_ms"] == first["translated"]["start_ms"]
+            assert edited["translated"]["end_ms"] == first["translated"]["end_ms"]
+            assert edited["translated"]["text"] == "Xin chào."
+            assert (await call("get_cues", {"job_id": original}))["cues"][0] == first
+            for mode, name in (("soft", "subtitled.mkv"), ("horizontal", "rendered.mp4")):
+                queued = await call("export_video", {"job_id": revision["id"], "mode": mode})
+                export = await wait(queued["id"])
+                assert export["parent_id"] == revision["id"]
+                artifact = next(item for item in export["artifacts"] if item["name"] == name)
+                with urlopen(artifact["download_url"], timeout=6) as response:
+                    (work / name).write_bytes(response.read())
+            srt = subprocess.check_output([
+                "ffmpeg", "-v", "error", "-i", work / "subtitled.mkv", "-map", "0:s:0", "-f", "srt", "-",
+            ]).decode()
+            assert "Xin chào." in srt and "00:00:00,100" in srt
+            subprocess.run(["ffprobe", "-v", "error", work / "rendered.mp4"], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=Path("target/release/opencreator"))
+    args = parser.parse_args()
+    binary = args.binary.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="opencreator-mcp-") as directory:
+        root = Path(directory)
+        uploads = root / "uploads"
+        uploads.mkdir()
+        (uploads / "source.srt").write_text(
+            "1\n00:00:00,100 --> 00:00:00,900\n你好。\n\n"
+            "2\n00:00:01,000 --> 00:00:01,800\n再见。\n", encoding="utf-8",
+        )
+        outside = root / "outside.srt"
+        outside.write_text("outside upload scope", encoding="utf-8")
+        (uploads / "outside-link.srt").symlink_to(outside)
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=320x180:d=2",
+            "-c:v", "libx264", uploads / "clip.mp4",
+        ], check=True)
+        with service(binary, root / "data") as address:
+            asyncio.run(asyncio.wait_for(exercise(binary, uploads, address), timeout=45))
+    print("MCP initialize, tools, upload scope, translate, paginate, edit, soft and burned exports passed.")
+
+
+if __name__ == "__main__":
+    main()

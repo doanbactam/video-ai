@@ -99,3 +99,32 @@ python3 scripts/benchmark.py \
 ```
 
 Kết quả hiện tại gồm phép đo đầu ra khớp hoàn toàn ở kết xuất ngang, kết xuất dọc một lượt với đặc tính stream tương đương, và các kịch bản phụ đề sử dụng dịch vụ mô phỏng. Mục tiêu 20× đầu-cuối trên video mẫu vẫn đang chờ xác minh vì proxy Cloud trả HTTP 403 khi tải. Bảng đối chiếu ghi cụ thể những phần đã triển khai, phần mới đạt một phần và các kiểm thử còn thiếu. [Ma trận chức năng và kết quả benchmark](docs/PARITY.md)
+
+## Dùng OpenCreator trong Codex qua MCP
+
+OpenCreator có máy chủ MCP qua stdio. Khởi động dịch vụ Rust trên cùng máy rồi đăng ký tiến trình MCP bằng đường dẫn tuyệt đối đến binary.
+
+```sh
+cargo build --release --locked
+./target/release/opencreator serve --bind 127.0.0.1:3000
+```
+
+```sh
+codex mcp add opencreator -- /path/to/opencreator mcp --server 127.0.0.1:3000 --input-dir /path/to/media
+```
+
+Trong phiên Codex có kết nối MCP, có thể yêu cầu: “Dịch `video.mp4` từ Trung sang Việt. Đọc lại phụ đề, sửa tên riêng, lưu phiên bản rồi xuất MKV với phụ đề bật tắt.” Dịch vụ OpenCreator vẫn cần cấu hình nhận dạng và dịch tương ứng. `--input-dir` cho phép tệp cục bộ trong một thư mục được chỉ định. Bỏ tùy chọn này để dùng URL nguồn và các tác vụ đã có.
+
+| Công cụ | Chức năng |
+| --- | --- |
+| `start_job` | Xếp tác vụ tải, nhận dạng hoặc dịch. Có thể dùng tệp phụ đề có sẵn để bỏ qua nhận dạng. |
+| `get_job` | Xem tiến độ, lỗi và liên kết tải kết quả. |
+| `get_cues` | Đọc từng trang phụ đề gốc và dịch cùng mốc thời gian. |
+| `save_revision` | Sửa văn bản theo chỉ số cue và tạo phiên bản mới, giữ mốc thời gian. |
+| `export_video` | Xuất lại phiên bản được chọn dưới dạng MKV có track phụ đề hoặc MP4 có phụ đề in sẵn. |
+
+Kết nối này dành cho client MCP chạy được tiến trình cục bộ, ví dụ Codex CLI. ChatGPT Web cần một lớp MCP từ xa có xác thực và cấu hình kết nối riêng. Kiểm thử tích hợp dùng Python MCP SDK, FFmpeg thật và dịch vụ dịch mô phỏng cục bộ.
+
+```sh
+python3 scripts/check_mcp.py
+```

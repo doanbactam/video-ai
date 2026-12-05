@@ -3,6 +3,7 @@ mod clips;
 mod dubbing;
 mod extensions;
 mod local_asr;
+mod mcp;
 mod media;
 mod pipeline;
 mod provider;
@@ -138,6 +139,15 @@ enum Command {
         #[arg(long)]
         output: PathBuf,
     },
+    /// Expose the local OpenCreator service as an MCP server over stdio.
+    Mcp {
+        /// Address of the running OpenCreator service.
+        #[arg(long, default_value = "127.0.0.1:3000")]
+        server: SocketAddr,
+        /// Directory from which the MCP client may upload video, audio or subtitle files.
+        #[arg(long, value_name = "DIRECTORY")]
+        input_dir: Option<PathBuf>,
+    },
     /// Serve the local web app and job API.
     Serve {
         #[arg(long, default_value = "127.0.0.1:3000")]
@@ -153,6 +163,7 @@ enum Command {
 #[tokio::main]
 async fn main() -> Result<()> {
     match Cli::parse().command {
+        Command::Mcp { server, input_dir } => mcp::serve(server, input_dir).await,
         Command::Run {
             input,
             captions,
