@@ -12,6 +12,7 @@ const videoInput = byId("video-file");
 const urlInput = byId("input-url");
 const captionsInput = byId("captions");
 const downloadOnly = byId("download-only");
+const dubbing = byId("dub-video");
 const target = byId("target");
 const source = byId("source");
 const customTarget = byId("target-custom");
@@ -33,11 +34,13 @@ const modes = ["url", "file", "captions"];
 
 const state = {
   mode: "url",
+  workMode: "url",
   video: null,
   previewUrl: null,
   jobVideo: null,
   previewJob: null,
   upload: null,
+  uploadComplete: false,
   cancelling: false,
   actionError: "",
   job: null,
@@ -85,7 +88,7 @@ const finished = (stage) => ["done", "failed", "cancelled"].includes(stage);
 const validId = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{1,96}$/.test(id);
 const audioFile = name => /\.(wav|mp3|m4a|aac|flac|opus|ogg|oga|aif|aiff|wma|weba)$/i.test(name || "");
 const busy = () => Boolean(state.upload || (state.job && !finished(state.job.stage)));
-const onlyDownloading = () => state.mode === "url" && downloadOnly.checked;
+const onlyDownloading = () => downloadOnly.checked;
 const jobPath = (id) => "/api/jobs/" + encodeURIComponent(id);
 
 function setText(element, value) {
@@ -107,7 +110,8 @@ function updateForm() {
   if (captionRow.parentElement !== captionSlot) captionSlot.prepend(captionRow);
   const working = busy();
   fields.disabled = working;
-  mediaControls.sync(state.mode, onlyDownloading(), audioOnly);
+  mediaControls.sync(state.mode, onlyDownloading(), audioOnly, hasCaptions);
+  byId("source-tabs").hidden = !withSubtitles;
   for (const mode of modes) {
     const tab = byId(mode + "-tab");
     byId(mode + "-panel").hidden = state.mode !== mode;
@@ -116,10 +120,8 @@ function updateForm() {
   }
   urlInput.disabled = state.mode !== "url";
   videoInput.disabled = !isFile;
-  downloadOnly.disabled = state.mode !== "url";
   byId("subtitle-settings").hidden = !withSubtitles;
   byId("source-language").hidden = captionsOnly || hasCaptions;
-  byId("native-captions-row").hidden ||= hasCaptions;
   byId("embed-row").hidden = captionsOnly || audioOnly;
   target.disabled = !withSubtitles;
   source.disabled = !withSubtitles || hasCaptions || captionsOnly;
@@ -133,12 +135,14 @@ function updateForm() {
   byId("clear-caption").hidden = !hasCaptions;
   byId("caption-attached").hidden = captionsOnly || !hasCaptions;
   setText(byId("submit-text"), working ? "Đang xử lý…" : !withSubtitles ? "Tải xuống"
+    : dubbing.checked ? (target.value ? "Dịch và lồng tiếng" : "Lồng tiếng")
     : target.value ? "Dịch phụ đề" : captionsOnly ? "Chuyển đổi phụ đề" : "Tạo phụ đề");
 }
 
 function changeMode(mode) {
   if (busy() || state.mode === mode) return;
   state.mode = mode;
+  if (!onlyDownloading()) state.workMode = mode;
   showError(byId("form-error"), "");
   updateForm();
   showVideoPreview();
@@ -248,8 +252,14 @@ function artifactTitle(name) {
 function renderArtifacts(files) {
   const extraFiles = byId("extra-files");
   const extraArtifacts = byId("extra-artifacts");
-  const secondary = ({ name }) => /^(?:source\.vtt$|translated\.vtt$|bilingual\.|portrait\.|clips\.json$)/.test(name);
-  const primary = files.filter((file) => !secondary(file));
+  const hasMediaResult = files.some(({ name }) => /^(?:rendered\.mp4|subtitled\.mkv|dubbed(?:-mix)?\.)/.test(name));
+  const hasTranslated = files.some(({ name }) => name === "translated.srt");
+  const secondary = ({ name }) => /^(?:source\.vtt$|translated\.vtt$|bilingual\.|portrait\.|clips\.json$)/.test(name)
+    || (hasMediaResult && /^(?:video|audio)\./.test(name))
+    || (hasTranslated && name === "source.srt");
+  const order = ["rendered.mp4", "subtitled.mkv", "dubbed-mix.m4a", "dubbed.mp3", "translated.srt", "source.srt"];
+  const priority = ({ name }) => order.includes(name) ? order.indexOf(name) : order.length;
+  const primary = files.filter((file) => !secondary(file)).sort((a, b) => priority(a) - priority(b));
   const additional = primary.length ? files.filter(secondary) : [];
   const buildRow = (file) => {
     const item = document.createElement("li");
@@ -318,16 +328,16 @@ function renderStatus() {
   const job = state.job;
   const active = busy();
   const phase = job?.stage;
-  progress.hidden = !state.upload;
+  progress.hidden = !state.upload || state.uploadComplete;
   if (!state.upload) progress.removeAttribute("value");
   cancelButton.hidden = !active;
   cancelButton.disabled = state.cancelling;
-  setText(cancelButton, state.upload ? "Dừng tải lên" : "Hủy tác vụ");
+  setText(cancelButton, state.upload ? (state.uploadComplete ? "Dừng chờ" : "Dừng tải lên") : "Hủy tác vụ");
   retryButton.hidden = !job || state.misses < 2 || !active;
 
   let status = "Chưa có kết quả.";
   if (state.upload) {
-    status = "Đang tải tệp lên.";
+    status = state.uploadComplete ? "Đang gửi yêu cầu xử lý." : "Đang tải dữ liệu lên.";
   } else if (active) {
     if (state.misses >= 2) status = "Đang kết nối lại để cập nhật tiến độ.";
     else if (state.cancelling) status = "Đang hủy tác vụ.";
@@ -407,6 +417,7 @@ function sendJob(data) {
   const request = new XMLHttpRequest();
   let wasAborted = false;
   state.upload = request;
+  state.uploadComplete = false;
   renderStatus();
   request.open("POST", "/api/jobs");
   request.responseType = "json";
@@ -415,13 +426,17 @@ function sendJob(data) {
     progress.max = event.total;
     progress.value = event.loaded;
   });
+  request.upload.addEventListener("load", () => {
+    state.uploadComplete = true;
+    renderStatus();
+  });
   request.addEventListener("abort", () => { wasAborted = true; });
   request.addEventListener("loadend", () => {
     state.upload = null;
     try {
       if (wasAborted) {
         renderStatus();
-        setText(byId("job-status"), "Đã dừng gửi dữ liệu lên máy chủ.");
+        setText(byId("job-status"), state.uploadComplete ? "Đã dừng chờ phản hồi." : "Đã dừng gửi dữ liệu lên máy chủ.");
         return;
       }
       if (request.status === 0) throw new Error("Mất kết nối trong khi gửi yêu cầu. Không nhận được mã tác vụ.");
@@ -455,7 +470,13 @@ function submitJob(event) {
   }
   const data = new FormData();
   if (state.mode === "url") {
-    data.append("input_url", urlInput.value.trim());
+    const input = urlInput.value.trim();
+    if (!input) {
+      showError(byId("form-error"), "Dán liên kết hoặc nội dung chia sẻ để tiếp tục.");
+      urlInput.focus();
+      return;
+    }
+    data.append("input_url", input);
   } else if (state.mode === "file") {
     data.append("video", state.video);
   }
@@ -620,7 +641,18 @@ speechCard.addEventListener("toggle", () => {
   speechCard.hidden = true;
   if (hadFocus) toolSwitcher.querySelector("summary").focus();
 });
-downloadOnly.addEventListener("change", updateForm);
+for (const task of [byId("translate-video"), dubbing, downloadOnly]) {
+  task.addEventListener("change", () => {
+    if (onlyDownloading()) state.workMode = state.mode;
+    const mode = onlyDownloading() ? "url" : state.workMode;
+    if (state.mode === mode) {
+      showError(byId("form-error"), "");
+      updateForm();
+    } else {
+      changeMode(mode);
+    }
+  });
+}
 target.addEventListener("change", updateForm);
 source.addEventListener("change", updateForm);
 videoInput.addEventListener("change", () => {

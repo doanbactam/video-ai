@@ -9,10 +9,11 @@ const mediaControls = (() => {
   const dub = find("dub-video");
   const layout = find("render-layout");
   const title = find("render-title");
+  const clipSettings = find("clip-settings");
+  const clipEnabled = find("clip-enable");
+  const clipOptions = find("clip-options");
   const speechForm = find("speech-form");
   let activeProbe = null;
-  let currentMode = "url";
-  let currentAudio = false;
 
   function clearFormats() {
     activeProbe?.abort();
@@ -33,17 +34,27 @@ const mediaControls = (() => {
     ].filter(Boolean).join(" · ");
   }
 
-  function sync(mode, downloadOnly, audioOnly) {
-    currentMode = mode;
-    currentAudio = audioOnly;
+  function sync(mode, downloadOnly, audioOnly, hasCaptions) {
     find("download-options").hidden = !downloadOnly;
     if (!downloadOnly && activeProbe) clearFormats();
-    find("native-captions-row").hidden = mode !== "url";
+    find("native-captions-row").hidden = mode !== "url" || hasCaptions;
     find("render-layout-row").hidden = mode === "captions" || audioOnly;
-    find("render-title-row").hidden = mode === "captions" || audioOnly || layout.value !== "vertical";
-    find("dub-voice-row").hidden = !dub.checked;
-    find("dub-background-row").hidden = !dub.checked || mode === "captions";
-    find("clip-settings").hidden = mode === "captions" || audioOnly;
+    syncRenderTitle();
+    find("dubbing-options").hidden = !dub.checked;
+    find("dub-background-row").hidden = mode === "captions";
+    clipSettings.hidden = mode === "captions" || audioOnly || downloadOnly;
+    syncClipOptions();
+  }
+
+  function syncRenderTitle() {
+    find("render-title-row").hidden = find("render-layout-row").hidden || layout.value !== "vertical";
+  }
+
+  function syncClipOptions() {
+    clipOptions.hidden = !clipEnabled.checked;
+    for (const input of clipOptions.querySelectorAll("input")) {
+      input.disabled = clipOptions.hidden || clipSettings.hidden;
+    }
   }
 
   function append(data, mode, downloadOnly, audioOnly) {
@@ -51,7 +62,9 @@ const mediaControls = (() => {
       if (output.value) data.append("download_option", output.value);
       return;
     }
-    if (mode === "url" && !find("native-captions").checked) data.append("native_captions", "false");
+    if (mode === "url" && !find("native-captions-row").hidden && !find("native-captions").checked) {
+      data.append("native_captions", "false");
+    }
     if (dub.checked) {
       data.append("dub", "true");
       if (mode !== "captions" && find("dub-background").checked) data.append("keep_background", "true");
@@ -102,7 +115,9 @@ const mediaControls = (() => {
         }
         groups.get(option.mediaType).append(new Option(describe(option), option.id));
       }
-      status.textContent = [value.title, value.platform].filter(Boolean).join(" · ");
+      status.textContent = groups.size
+        ? [value.title, value.platform].filter(Boolean).join(" · ")
+        : "Không có định dạng riêng. Bạn có thể thử tải ở chế độ tự động.";
     } catch (error) {
       if (activeProbe === controller) status.textContent = error.message || "Không đọc được định dạng.";
     } finally {
@@ -112,12 +127,8 @@ const mediaControls = (() => {
       }
     }
   });
-  dub.addEventListener("change", () => sync(currentMode, currentMode === "url" && find("download-only").checked, currentAudio));
-  layout.addEventListener("change", () => { find("render-title-row").hidden = currentMode === "captions" || currentAudio || layout.value !== "vertical"; });
-
-  find("clip-enable").addEventListener("change", (event) => {
-    find("clip-options").hidden = !event.target.checked;
-  });
+  layout.addEventListener("change", syncRenderTitle);
+  clipEnabled.addEventListener("change", syncClipOptions);
   speechForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const button = find("speech-submit");
@@ -162,14 +173,19 @@ const mediaControls = (() => {
       for (const id of ["speech-voice", "dub-voice"]) {
         const input = find(id);
         input.removeAttribute("list");
-        input.placeholder = "Voice ID ElevenLabs";
         input.labels[0].textContent = "Voice ID ElevenLabs";
+        input.placeholder = "Dùng Voice ID mặc định";
       }
       const speed = find("speech-speed");
       speed.min = "0.7";
       speed.max = "1.2";
       find("speech-instructions").disabled = true;
       find("speech-instructions-row").hidden = true;
+      const provider = settings.providers?.find((entry) => entry.id === "ELEVENLABS");
+      if (provider?.test_status === "missing_configuration") {
+        find("dub-provider-setup").hidden = false;
+        find("speech-provider-setup").hidden = false;
+      }
     })
     .catch(() => {});
 

@@ -34,17 +34,23 @@
   </header>
   <main>
     <div class="intro" id="media-intro">
-      <h1>Dịch video</h1>
+      <h1>Xử lý video</h1>
     </div>
     <div class="workspace" id="media-workspace">
       <section class="card settings" aria-labelledby="settings-title">
         <div class="section-head">
-          <h2 id="settings-title">Thiết lập video</h2>
+          <h2 id="settings-title">Tác vụ mới</h2>
         </div>
         <form id="job-form">
           <fieldset id="job-fields">
-            <legend class="sr-only">Nguồn video và tùy chọn phụ đề</legend>
-            <div class="source-tabs" role="tablist" aria-label="Nguồn video">
+            <legend class="sr-only">Thiết lập tác vụ</legend>
+            <fieldset class="task-picker">
+              <legend class="sr-only">Loại tác vụ</legend>
+              <label><input class="sr-only" name="task_mode" type="radio" id="translate-video" checked><span>Phụ đề</span></label>
+              <label><input class="sr-only" name="task_mode" type="radio" id="dub-video"><span>Lồng tiếng</span></label>
+              <label><input class="sr-only" name="task_mode" type="radio" id="download-only"><span>Tải xuống</span></label>
+            </fieldset>
+            <div id="source-tabs" class="source-tabs" role="tablist" aria-label="Nguồn video">
               <button id="url-tab" type="button" role="tab" aria-selected="true" aria-controls="url-panel">
                 Liên kết
               </button>
@@ -61,17 +67,18 @@
               <div class="input-actions">
                 <button class="text-button" type="button" id="sample">Dùng video mẫu</button>
               </div>
-              <label class="check-row compact">
-                <input id="download-only" name="download_only" type="checkbox" value="true">
-                Chỉ tải xuống
-              </label>
               <div id="download-options" hidden>
-                <button type="button" class="button-outline" id="inspect-media">Xem định dạng khả dụng</button>
-                <p class="hint" id="inspect-status" role="status"></p>
-                <label for="download-option">Định dạng tải xuống</label>
-                <select id="download-option" aria-describedby="inspect-status">
-                  <option value="">Video · tự động</option>
-                </select>
+                <details class="media-advanced" id="download-formats">
+                  <summary>Định dạng và chất lượng</summary>
+                  <div class="media-option-fields">
+                    <label class="sr-only" for="download-option">Định dạng tải xuống</label>
+                    <select id="download-option" aria-describedby="inspect-status">
+                      <option value="">Video · tự động</option>
+                    </select>
+                    <button type="button" class="button-outline" id="inspect-media">Lấy danh sách định dạng</button>
+                    <p class="hint" id="inspect-status" role="status"></p>
+                  </div>
+                </details>
               </div>
             </div>
             <div class="source-panel" id="file-panel" role="tabpanel" aria-labelledby="file-tab" hidden>
@@ -124,6 +131,17 @@
                   <input id="source-custom" type="text" maxlength="12" pattern="[A-Za-z0-9-]{1,12}" placeholder="Ví dụ it" aria-label="Mã ngôn ngữ gốc" autocomplete="off" hidden disabled>
                 </div>
               </div>
+              <div id="dubbing-options" class="dubbing-options" hidden>
+                <div class="dubbing-voice">
+                  <label for="dub-voice">Giọng lồng tiếng</label>
+                  <input type="text" id="dub-voice" list="speech-voices" maxlength="100" placeholder="Giọng mặc định">
+                </div>
+                <label class="check-row" id="dub-background-row">
+                  <input type="checkbox" id="dub-background">
+                  Giữ nhạc nền và hiệu ứng
+                </label>
+                <p class="hint provider-setup" id="dub-provider-setup" hidden>ElevenLabs cần API key. <a href="/settings">Mở cài đặt giọng đọc</a></p>
+              </div>
               <details class="media-advanced" id="media-options">
                 <summary>Tùy chọn phụ đề và đầu ra <span class="hint" id="caption-attached" hidden>Đã chọn tệp</span></summary>
                 <div class="media-option-fields" id="media-option-fields">
@@ -140,18 +158,6 @@
                   <label class="check-row" id="native-captions-row">
                     <input type="checkbox" id="native-captions" checked>
                     Ưu tiên phụ đề từ nền tảng
-                  </label>
-                  <label class="check-row">
-                    <input type="checkbox" id="dub-video">
-                    Tạo giọng đọc theo mốc phụ đề
-                  </label>
-                  <div id="dub-voice-row" hidden>
-                    <label for="dub-voice">Tên hoặc ID giọng</label>
-                    <input type="text" id="dub-voice" list="speech-voices" maxlength="100" placeholder="Giọng mặc định">
-                  </div>
-                  <label class="check-row" id="dub-background-row" hidden>
-                    <input type="checkbox" id="dub-background">
-                    Giữ nhạc nền và hiệu ứng
                   </label>
                   <div id="render-layout-row">
                     <label for="render-layout">Video có phụ đề in sẵn</label>
@@ -194,17 +200,6 @@
       </section>
 
       <div class="workbench">
-        <section id="preview-card" class="card preview" aria-labelledby="preview-title" hidden>
-          <div class="section-head">
-            <h2 id="preview-title">Xem trước</h2>
-            <span class="preview-name" id="preview-name"></span>
-          </div>
-          <div class="preview-screen" id="preview-screen" hidden>
-            <video id="preview-video" controls preload="metadata" playsinline aria-label="Xem trước video" hidden></video>
-          </div>
-          <p id="preview-message" class="hint" role="status" hidden></p>
-        </section>
-
         <section class="card results" aria-labelledby="results-title">
           <div class="section-head results-head">
             <h2 id="results-title" tabindex="-1">Kết quả</h2>
@@ -233,6 +228,16 @@
               <dl id="timing-values"></dl>
             </details>
           </div>
+        </section>
+        <section id="preview-card" class="card preview" aria-labelledby="preview-title" hidden>
+          <div class="section-head">
+            <h2 id="preview-title">Xem trước</h2>
+            <span class="preview-name" id="preview-name"></span>
+          </div>
+          <div class="preview-screen" id="preview-screen" hidden>
+            <video id="preview-video" controls preload="metadata" playsinline aria-label="Xem trước video" hidden></video>
+          </div>
+          <p id="preview-message" class="hint" role="status" hidden></p>
         </section>
       </div>
     </div>
@@ -373,6 +378,7 @@
           <div id="speech-instructions-row"><label for="speech-instructions">Cách đọc</label><input id="speech-instructions" type="text" maxlength="500" placeholder="Ví dụ bình tĩnh, ngắt câu rõ"></div>
         </div>
         <button class="button-outline" id="speech-submit" type="submit">Tạo giọng đọc</button>
+        <p class="hint provider-setup" id="speech-provider-setup" hidden>ElevenLabs cần API key. <a href="/settings">Mở cài đặt giọng đọc</a></p>
         <p class="hint" id="speech-status" role="status"></p>
         <div id="speech-result" hidden>
           <audio id="speech-preview" controls preload="metadata"></audio>
