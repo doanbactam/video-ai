@@ -669,9 +669,10 @@ async fn probe(
                     "rate_limited" => StatusCode::TOO_MANY_REQUESTS,
                     "video_unavailable" => StatusCode::NOT_FOUND,
                     "timeout" => StatusCode::GATEWAY_TIMEOUT,
-                    "missing_tool" | "runtime_unavailable" | "cookie_file_invalid" => {
-                        StatusCode::SERVICE_UNAVAILABLE
-                    }
+                    "missing_tool"
+                    | "runtime_unavailable"
+                    | "cookie_file_invalid"
+                    | "browser_dependency" => StatusCode::SERVICE_UNAVAILABLE,
                     _ => StatusCode::BAD_GATEWAY,
                 };
                 return Ok((

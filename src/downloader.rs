@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 use url::Url;
 
+#[path = "douyin_public.rs"]
+mod douyin_public;
+
 const DEFAULT_VIDEO_FORMAT: &str = "bv[height<=1080][vcodec^=avc1]+ba[ext=m4a]/b[height<=1080][vcodec^=avc1][acodec^=mp4a]/bv[height<=1080]+ba/b[height<=1080]/bv+ba/b/bv";
 const SOURCE_ERROR: &str = "Enter a single video link from YouTube, Bilibili, X, TikTok, Instagram, Douyin, Facebook, Xiaohongshu, Pinterest or Reddit";
 const MAX_DOWNLOAD: u64 = 1024 * 1024 * 1024;
@@ -429,6 +432,8 @@ pub struct DownloadProbe {
     pub height: Option<u32>,
     pub formats: Vec<DownloadFormat>,
     pub options: Vec<DownloadOption>,
+    #[serde(skip)]
+    public_douyin: Option<douyin_public::Clip>,
 }
 
 #[derive(Debug)]
@@ -857,6 +862,57 @@ fn probe_options(
     (formats, options)
 }
 
+fn public_douyin_id<'a>(source: &'a Source, error: &anyhow::Error) -> Option<&'a str> {
+    let issue = error.downcast_ref::<DownloadIssue>()?;
+    if source.platform != Platform::Douyin
+        || !matches!(
+            issue.code,
+            "session_required" | "missing_tool" | "extractor_failed"
+        )
+        || std::env::var_os(source.platform.cookies_variable()).is_some()
+    {
+        return None;
+    }
+    source
+        .url
+        .path()
+        .strip_prefix("/video/")
+        .filter(|id| digits(id))
+}
+
+async fn probe_public_douyin(
+    source: &Source,
+    requested_url: &str,
+    id: &str,
+) -> Result<DownloadProbe> {
+    let clip = douyin_public::inspect(id).await?;
+    let title = clip.title.clone().unwrap_or_else(|| format!("Douyin {id}"));
+    let (width, height, duration) = (Some(clip.width), Some(clip.height), Some(clip.duration));
+    Ok(DownloadProbe {
+        id: id.to_owned(),
+        title,
+        requested_url: requested_url.trim().to_owned(),
+        url: source.url.to_string(),
+        platform: Platform::Douyin,
+        uploader: None,
+        thumbnail_url: None,
+        duration,
+        language: None,
+        width,
+        height,
+        formats: Vec::new(),
+        options: vec![DownloadOption {
+            id: douyin_public::OPTION_ID.into(),
+            media_type: "video",
+            container: "mp4".into(),
+            width,
+            height,
+            ..Default::default()
+        }],
+        public_douyin: Some(clip),
+    })
+}
+
 async fn probe_source(source: &Source, requested_url: &str) -> Result<DownloadProbe> {
     let (mut command, _cookies) = yt_dlp(source)?;
     command.args([
@@ -874,7 +930,15 @@ async fn probe_source(source: &Source, requested_url: &str) -> Result<DownloadPr
         },
     ]);
     command.arg("--").arg(source.url.as_str());
-    let output = run_downloader(command, source.platform, PROBE_TIMEOUT).await?;
+    let output = match run_downloader(command, source.platform, PROBE_TIMEOUT).await {
+        Ok(output) => output,
+        Err(error) => {
+            if let Some(id) = public_douyin_id(source, &error) {
+                return probe_public_douyin(source, requested_url, id).await;
+            }
+            return Err(error);
+        }
+    };
     let mut raw: RawProbe =
         serde_json::from_slice(&output.stdout).context("yt-dlp returned an invalid format list")?;
     let (formats, options) = if let Some(entries) = raw.entries.take() {
@@ -923,6 +987,7 @@ async fn probe_source(source: &Source, requested_url: &str) -> Result<DownloadPr
             .or_else(|| formats.iter().filter_map(|format| format.height).max()),
         formats,
         options,
+        public_douyin: None,
     })
 }
 
@@ -962,6 +1027,9 @@ async fn download_choice(
         .iter()
         .find(|option| option.id == option_id)
         .context("The selected option is no longer available. Analyze the video again")?;
+    if let Some(clip) = &probe.public_douyin {
+        return douyin_public::download(&probe.id, clip, dir).await;
+    }
     if option.media_type == "subtitle" {
         download_caption(source, dir, option).await
     } else {
@@ -1226,7 +1294,18 @@ async fn download_media(
         subtitle_args(&mut command, pattern);
     }
     command.arg("--").arg(source.url.as_str());
-    let output = run_downloader(command, source.platform, DOWNLOAD_TIMEOUT).await?;
+    let output = match run_downloader(command, source.platform, DOWNLOAD_TIMEOUT).await {
+        Ok(output) => output,
+        Err(error) => {
+            if selection.is_none()
+                && let Some(id) = public_douyin_id(source, &error)
+            {
+                let clip = douyin_public::inspect(id).await?;
+                return douyin_public::download(id, &clip, &dir).await;
+            }
+            return Err(error);
+        }
+    };
     let stdout = std::str::from_utf8(&output.stdout).context("Read the download result")?;
     let mut reported = stdout.lines().filter(|line| !line.is_empty());
     let path = reported.next().ok_or_else(|| {

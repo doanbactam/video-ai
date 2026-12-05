@@ -46,7 +46,7 @@ Kiểm tra workspace trên ứng dụng đang chạy đã tạo một dự án, 
 
 Codex app-server trong cấu hình cô lập đã phát hiện đủ năm công cụ OpenCreator MCP. Luồng Trung–Việt trên video thật đã chạy qua MCP với Whisper và mô hình dịch cục bộ, sau đó đọc cue, lưu bản sửa và xuất MKV. Đã xác nhận tệp MKV chứa phụ đề đã sửa và mốc thời gian tương đối so với video. [Cách kết nối](../README.md#dùng-opencreator-trong-codex-qua-mcp)
 
-Kiểm tra bộ tải với yt-dlp 2026.11.23 xác nhận Bilibili trả đúng phần `p=2`, link rút gọn chuyển thành link video chính thức, tải MP4 480p từ web và 1080p từ CLI. Cả hai tệp có audio và đủ 70,8 giây. YouTube bị proxy Cloud từ chối và Douyin đòi cookie phiên mới. Bài kiểm tra MCP dùng bộ tải giả lập để xác nhận phân tích và chọn định dạng cho cả ba nền tảng. [Clip Bilibili đã dùng](https://www.bilibili.com/video/BV1GPpRzUEKD/)
+Kiểm tra bộ tải với yt-dlp 2026.11.23 xác nhận Bilibili trả đúng phần `p=2`, link rút gọn chuyển thành link video chính thức, tải MP4 480p từ web và 1080p từ CLI. Cả hai tệp có audio và đủ 70,8 giây. YouTube bị proxy Cloud từ chối. Khi extractor Douyin yêu cầu cookie, trình phát nhúng chính thức tải được đoạn công khai 21,43 giây ở 720 × 1280, có audio, qua giao diện OpenCreator và phiên Chromium mới. Bài kiểm tra MCP dùng bộ tải giả lập để xác nhận phân tích và chọn định dạng cho cả ba nền tảng. [Clip Bilibili đã dùng](https://www.bilibili.com/video/BV1GPpRzUEKD/) · [Clip Douyin đã dùng](https://www.douyin.com/video/7711292373691219880)
 
 ## Hiệu năng đã đo
 

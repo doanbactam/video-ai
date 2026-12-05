@@ -21,7 +21,7 @@ Bộ tải hỗ trợ liên kết đơn từ YouTube, Bilibili, X, TikTok, Insta
 
 - **YouTube** hỗ trợ link video, Shorts, Clip và link nhúng. Cài `python -m pip install -U 'yt-dlp[default]'` và Node.js 22 trở lên. Nếu yt-dlp nằm ngoài `PATH`, đặt `OPENCREATOR_YTDLP_PATH` thành đường dẫn tới executable.
 - **Bilibili** hỗ trợ link `BV` / `av`, link `b23.tv` và số phần `?p=2`. Bộ tải ghép video và audio DASH, nhận dữ liệu qua các yêu cầu HTTP theo đoạn và kiểm tra khả năng đọc định dạng ở chế độ tự động.
-- **Douyin** hỗ trợ nội dung chia sẻ có URL, link rút gọn và link video trực tiếp. Nếu nền tảng yêu cầu phiên mới, cấu hình tệp Netscape của phiên được phép dùng qua `OPENCREATOR_YTDLP_COOKIES_DOUYIN` trên máy chủ; ứng dụng chỉ đọc một bản sao tạm.
+- **Douyin** hỗ trợ nội dung chia sẻ có URL, link rút gọn và link video trực tiếp. Nếu yt-dlp đòi cookie và máy chủ chưa cấu hình cookie, OpenCreator thử trình phát nhúng chính thức trong một phiên Chromium mới. Với video phát công khai, mục **Video · MP4** trả đúng độ phân giải trình phát cung cấp. Cài Node.js, Playwright và Chromium có sandbox cho chế độ này. Có thể đặt `OPENCREATOR_DOUYIN_PLAYWRIGHT_PATH` tới thư mục gói Playwright và `OPENCREATOR_CHROMIUM_PATH` tới executable Chromium. Chế độ này áp dụng cho video phát được công khai qua trình nhúng.
 
 Trên web, bật **Chỉ tải xuống** rồi chọn **Xem định dạng khả dụng**. Bộ tải giới hạn tệp kết quả ở 1 GiB. Các hạn chế truy cập được báo theo nguồn, chẳng hạn proxy, máy chủ tệp hoặc phiên đăng nhập.
 
