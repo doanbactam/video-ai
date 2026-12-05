@@ -159,7 +159,10 @@ fn is_normalized_wav(source: &mut File, length: u64) -> std::io::Result<bool> {
                 found_format = true;
             }
             b"data" => {
-                return Ok(found_format && size > 0 && size.is_multiple_of(2) && position == length);
+                return Ok(found_format
+                    && size > 0
+                    && size.is_multiple_of(2)
+                    && position == length);
             }
             b"LIST" | b"JUNK" => {}
             _ => return Ok(false),

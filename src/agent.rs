@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     ffi::OsString,
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -953,15 +953,15 @@ impl Rpc {
         .context("Codex app-server hết thời gian chờ.")?
     }
 
-    async fn notice(&mut self, frame: Value, session: &mut Conversation<'_>) -> Result<()> {
-        let Some(method) = frame["method"].as_str() else {
+    async fn notice(&mut self, mut frame: Value, session: &mut Conversation<'_>) -> Result<()> {
+        let Some(method) = frame["method"].as_str().map(str::to_owned) else {
             return Ok(());
         };
         if let Some(id) = frame
             .get("id")
             .filter(|value| value.is_string() || value.is_number())
         {
-            if let Some(result) = denied(method) {
+            if let Some(result) = denied(&method) {
                 session.running.event(
                     "denied",
                     "Một yêu cầu công cụ đã bị từ chối bởi quyền chỉ đọc.",
@@ -973,7 +973,7 @@ impl Rpc {
             }
             return Ok(());
         }
-        session.update(method, &frame["params"]);
+        session.update(&method, frame["params"].take());
         Ok(())
     }
 
@@ -1027,6 +1027,7 @@ struct Conversation<'a> {
     turn: String,
     terminal: Option<Status>,
     message_start: Option<(String, usize)>,
+    pending_notices: VecDeque<(String, Value)>,
 }
 
 fn capped(output: &mut String, text: &str) {
@@ -1035,20 +1036,32 @@ fn capped(output: &mut String, text: &str) {
 }
 
 impl Conversation<'_> {
-    fn update(&mut self, method: &str, params: &Value) {
+    fn update(&mut self, method: &str, params: Value) {
         if self.thread.is_empty() || params["threadId"].as_str() != Some(&self.thread) {
+            return;
+        }
+        if self.turn.is_empty() {
+            // Resume can replay an older turn before the requested turn's response.
+            if matches!(
+                method,
+                "turn/completed"
+                    | "item/agentMessage/delta"
+                    | "item/reasoning/summaryTextDelta"
+                    | "item/started"
+                    | "item/completed"
+            ) {
+                if self.pending_notices.len() == 32 {
+                    self.pending_notices.pop_front();
+                }
+                self.pending_notices.push_back((method.into(), params));
+            }
             return;
         }
         let reported_turn = params["turnId"]
             .as_str()
             .or_else(|| params["turn"]["id"].as_str());
-        if let Some(turn) = reported_turn {
-            if self.turn.is_empty() {
-                self.turn = turn.into();
-            }
-            if self.turn != turn {
-                return;
-            }
+        if reported_turn != Some(&self.turn) {
+            return;
         }
         match method {
             "turn/completed" => {
@@ -1167,6 +1180,7 @@ async fn protocol(
         turn: String::new(),
         terminal: None,
         message_start: None,
+        pending_notices: VecDeque::new(),
     };
     let startup = async {
         rpc.request(1, "initialize", json!({
@@ -1257,11 +1271,10 @@ async fn protocol(
     let id = turn["turn"]["id"]
         .as_str()
         .context("Codex không trả về ID lượt chạy.")?;
-    ensure!(
-        session.turn.is_empty() || session.turn == id,
-        "Codex trả về ID lượt chạy khác dự kiến."
-    );
     session.turn = id.into();
+    for (method, params) in std::mem::take(&mut session.pending_notices) {
+        session.update(&method, params);
+    }
     if thread.codex_id.is_none() {
         thread.codex_id = Some(session.thread.clone());
         write(&thread_path.join("thread.json"), &thread)

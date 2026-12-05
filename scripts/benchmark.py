@@ -316,6 +316,7 @@ def main():
                 track: len({sample[track]["text_sha256"] for sample in all_runs}) == 1 for track in tracks
             }
             output_matches = all(report["subtitle_comparison"].values())
+            comparable = output_matches
         if args.require_matching_output and not output_matches:
             print("Benchmark stopped: output differs across the measured runs", file=sys.stderr)
             return 1
