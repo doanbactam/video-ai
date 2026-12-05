@@ -92,6 +92,24 @@ pub(crate) fn seconds(ms: u64) -> String {
     format!("{}.{:03}", ms / 1000, ms % 1000)
 }
 
+pub fn validate_cut_bottom(percent: u8) -> Result<()> {
+    ensure!(
+        (1..=30).contains(&percent),
+        "bottom crop must be between 1 and 30 percent"
+    );
+    Ok(())
+}
+
+fn subtitle_gradient() -> impl Iterator<Item = String> {
+    const BANDS: u32 = 24;
+    (0..BANDS).map(|band| {
+        let y_from = 760 + 240 * band / BANDS;
+        let y_to = 760 + 240 * (band + 1) / BANDS;
+        let opacity = 0.77 * ((f64::from(band) + 0.5) / f64::from(BANDS)).powf(1.55);
+        format!("drawbox=x=0:y=trunc(ih*{y_from}/1000):w=iw:h=max(1\\,trunc(ih*{y_to}/1000)-trunc(ih*{y_from}/1000)):color=0x0a0f14@{opacity:.3}:t=fill")
+    })
+}
+
 pub struct Options<'a> {
     pub layout: Layout,
     pub title: Option<&'a str>,
@@ -102,6 +120,7 @@ pub struct Options<'a> {
     pub font_size: Option<u32>,
     /// Source cut boundaries. Input cues use time relative to the start of this segment.
     pub segment: Option<Segment>,
+    pub cut_bottom_percent: Option<u8>,
 }
 
 impl<'a> Options<'a> {
@@ -115,6 +134,7 @@ impl<'a> Options<'a> {
             font: None,
             font_size: None,
             segment: None,
+            cut_bottom_percent: None,
         }
     }
 }
@@ -148,6 +168,9 @@ pub async fn render(
     if let Some(segment) = options.segment {
         segment.validate()?;
     }
+    if let Some(percent) = options.cut_bottom_percent {
+        validate_cut_bottom(percent)?;
+    }
     let output = absolute(output)?;
     let input = absolute(input)?;
     let work = Builder::new().prefix("render-").tempdir_in(work)?;
@@ -159,6 +182,18 @@ pub async fn render(
     let portrait_conversion =
         matches!(options.layout, Layout::Vertical) && !video_is_portrait(&input).await?;
     let mut style = match options.layout {
+        Layout::Horizontal if options.cut_bottom_percent.is_some() => AssStyle {
+            font_name: "Noto Sans Display".into(),
+            font_size: 65,
+            margin_v: 46,
+            bold: true,
+            ..AssStyle::landscape()
+        },
+        Layout::Vertical if options.cut_bottom_percent.is_some() => AssStyle {
+            font_name: "Noto Sans Display".into(),
+            bold: true,
+            ..AssStyle::portrait()
+        },
         Layout::Horizontal if options.font.is_none() && options.font_size.is_none() => {
             AssStyle::upstream_horizontal()
         }
@@ -192,17 +227,27 @@ pub async fn render(
     };
     fs::write(work.path().join("subtitles.ass"), ass).await?;
 
-    let mut filters = Vec::new();
+    let mut filters = Vec::<String>::new();
+    if let Some(percent) = options.cut_bottom_percent {
+        let keep = 100 - percent;
+        // Narrow the picture symmetrically to retain its aspect ratio after cutting the bottom.
+        filters.push(format!(
+            "crop=w=trunc(iw*{keep}/200)*2:h=trunc(ih*{keep}/200)*2:x=(iw-ow)/2:y=0:keep_aspect=1"
+        ));
+    }
     if portrait_conversion {
-        filters.push("scale=720:1030:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=720:1280:(ow-iw)/2:250:color=black,setsar=1,fps=30");
+        filters.push("scale=720:1030:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=720:1280:(ow-iw)/2:250:color=black,setsar=1,fps=30".into());
+    }
+    if options.cut_bottom_percent.is_some() {
+        filters.extend(subtitle_gradient());
     }
     if matches!(options.layout, Layout::Vertical)
         && let Some(title) = options.title.filter(|value| !value.is_empty())
     {
         fs::write(work.path().join("title.txt"), title).await?;
-        filters.push("drawtext=textfile=title.txt:expansion=none:font=DejaVu Sans:fontsize=44:fontcolor=yellow:x=max(16\\,(w-tw)/2):y=120");
+        filters.push("drawtext=textfile=title.txt:expansion=none:font=DejaVu Sans:fontsize=44:fontcolor=yellow:x=max(16\\,(w-tw)/2):y=120".into());
     }
-    filters.push("ass=filename=subtitles.ass");
+    filters.push("ass=filename=subtitles.ass".into());
     let mut command = Command::new("ffmpeg");
     command
         .current_dir(work.path())

@@ -279,7 +279,15 @@
           </label>
           <button class="primary-button" id="editor-export-submit" type="submit">Xuất video</button>
         </form>
-        <p class="hint" id="editor-export-format-hint" hidden>Phụ đề in trực tiếp lên hình.</p>
+        <details class="editor-export-cleanup" id="editor-export-cleanup" hidden>
+          <summary>Bỏ phụ đề in sẵn ở mép dưới</summary>
+          <div class="editor-crop-control">
+            <label for="editor-cut-bottom">Cắt mép dưới</label>
+            <input id="editor-cut-bottom" type="range" min="0" max="30" step="1" value="0" aria-describedby="editor-crop-hint">
+            <output id="editor-crop-value" for="editor-cut-bottom">0%</output>
+          </div>
+          <p class="hint" id="editor-crop-hint">Khung nét đứt là phần hình được giữ lại.</p>
+        </details>
         <div class="editor-export-result">
           <p class="hint" id="editor-export-status" role="status"></p>
           <button class="button-outline" id="editor-export-cancel" type="button" hidden>Hủy xuất</button>
@@ -294,6 +302,7 @@
               <button id="editor-load-video" class="button-outline" type="button">Mở video xem trước</button>
             </div>
             <video id="editor-video" controls preload="metadata" playsinline aria-label="Xem trước video để biên tập" hidden></video>
+            <div id="editor-crop-guide" class="editor-crop-guide" aria-hidden="true" hidden></div>
           </div>
           <p id="editor-live-caption" class="editor-live-caption" aria-hidden="true" hidden></p>
           <div class="editor-video-options">

@@ -817,6 +817,7 @@ struct ExportInput {
     track: Option<ExportTrack>,
     title: Option<String>,
     segment: Option<crate::render::Segment>,
+    cut_bottom_percent: Option<u8>,
     #[serde(default)]
     dub: bool,
     #[serde(default)]
@@ -861,6 +862,7 @@ async fn export_video(
     request.captions = Some(directory.join(track));
     request.title = input.title;
     request.segment = input.segment;
+    request.cut_bottom_percent = input.cut_bottom_percent;
     request.dub = input.dub || input.keep_background;
     request.keep_background = input.keep_background;
     match input.mode {

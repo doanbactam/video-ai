@@ -58,6 +58,8 @@ Bộ tải hỗ trợ liên kết đơn từ YouTube, Bilibili, X, TikTok, Insta
 
 Trong trình biên tập, dùng **Chọn đoạn để xuất** ở một câu phụ đề để kết xuất khoảng thời gian của câu đó thành MP4 ngang hoặc dọc. Bản xuất dùng mốc của câu sau khi chỉnh sửa, giới hạn đoạn theo thời lượng video và đưa timecode phụ đề về đầu đoạn. Chọn **Chỉ giọng lồng tiếng** hoặc **Lồng tiếng · Giữ nền** khi xuất.
 
+Với phụ đề đã in ở đáy video, chọn MP4 và mở **Bỏ phụ đề in sẵn ở mép dưới**. Điều chỉnh mức cắt đến khi chữ cũ nằm ngoài khung nét đứt, rồi xuất đoạn hoặc cả video với bản dịch đã chọn. Video giữ tỷ lệ khung hình và in phụ đề mới trên nền chuyển sắc mỏng. Với CLI, dùng `opencreator render --input video.mp4 --captions ban-dich.srt --cut-bottom-percent 11 --output video-viet.mp4`. Tùy chọn này xử lý phụ đề nằm trong dải bị cắt. Chữ ở giữa khung hoặc các góc cần xử lý theo cảnh.
+
 Bước giữ nền cần `demucs` và mô hình `htdemucs`, cùng dịch vụ TTS đã cấu hình. Cài Demucs trong môi trường Python có PyTorch/TorchAudio tương thích và thêm binary vào `PATH`. Lượt đầu có thể tải mô hình. Có thể cấu hình worker khác qua `OPENCREATOR_BACKGROUND_SEPARATOR`, một executable nhận hai đối số đường dẫn WAV nguồn và WAV phần nền. WAV phần nền phải khớp thời lượng WAV nguồn. MKV và MP4 dùng giọng lồng tiếng đã chọn. Khi có âm thanh nguồn và chọn giữ nền, bản xuất dùng `dubbed-mix.m4a` chứa giọng lồng tiếng và phần nền. Video không có track âm thanh dùng trực tiếp giọng lồng tiếng. Chất lượng tách lời thoại thay đổi theo độ chồng lấp của tiếng nói, tiếng hát và các âm thanh khác.
 
 ```sh
@@ -132,7 +134,7 @@ Trong phiên Codex có kết nối MCP, có thể yêu cầu: “Dịch `video.m
 | `get_job` | Xem tiến độ, lỗi và liên kết tải kết quả. |
 | `get_cues` | Đọc từng trang phụ đề gốc và dịch cùng mốc thời gian. |
 | `save_revision` | Sửa văn bản theo chỉ số cue và tạo phiên bản mới, giữ mốc thời gian. |
-| `export_video` | Xuất MKV có track phụ đề hoặc MP4 có phụ đề in sẵn. Truyền `segment` với `start_ms` và `end_ms` để xuất đoạn MP4. Dùng `dub` để chỉ lồng tiếng hoặc `keep_background` để lồng tiếng và giữ âm thanh nền. |
+| `export_video` | Xuất MKV có track phụ đề hoặc MP4 có phụ đề in sẵn. Truyền `segment` với `start_ms` và `end_ms` để xuất đoạn MP4. Dùng `cut_bottom_percent` (1–30) để bỏ dải phụ đề in cứng ở đáy. Dùng `dub` để chỉ lồng tiếng hoặc `keep_background` để lồng tiếng và giữ âm thanh nền. |
 
 Kết nối này dành cho client MCP chạy được tiến trình cục bộ, ví dụ Codex CLI. ChatGPT Web cần một lớp MCP từ xa có xác thực và cấu hình kết nối riêng. Kiểm thử tích hợp dùng Python MCP SDK, FFmpeg thật và dịch vụ dịch mô phỏng cục bộ.
 

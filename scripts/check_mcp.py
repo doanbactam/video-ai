@@ -167,6 +167,30 @@ async def exercise(binary, work, address):
             exported_cue = (await call("get_cues", {"job_id": export["id"]}))["cues"][0]["source"]
             assert exported_cue["start_ms"] == 0 and exported_cue["end_ms"] == 500, exported_cue
 
+            for mode, crop in (("soft", 11), ("horizontal", 31)):
+                await call("export_video", {
+                    "job_id": revision["id"], "mode": mode, "cut_bottom_percent": crop,
+                }, rejected=True)
+            queued = await call("export_video", {
+                "job_id": revision["id"], "mode": "horizontal", "cut_bottom_percent": 11,
+            })
+            cropped = await wait(queued["id"])
+            artifact = next(item for item in cropped["artifacts"] if item["name"] == "rendered.mp4")
+            cropped_path = work / "cropped.mp4"
+            with urlopen(artifact["download_url"], timeout=6) as response:
+                cropped_path.write_bytes(response.read())
+            dimensions = subprocess.check_output([
+                "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                "stream=width,height", "-of", "csv=p=0:s=x", cropped_path,
+            ]).decode().strip()
+            assert dimensions == "284x160", dimensions
+            pixels = subprocess.check_output([
+                "ffmpeg", "-v", "error", "-i", cropped_path, "-frames:v", "1",
+                "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+            ])
+            assert len(pixels) == 284 * 160 * 3
+            assert max(pixels[::3]) < 150, "red marker from the cropped strip survived"
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -186,11 +210,12 @@ def main():
         (uploads / "outside-link.srt").symlink_to(outside)
         subprocess.run([
             "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=320x180:d=2",
+            "-vf", "drawbox=x=0:y=162:w=iw:h=18:color=red:t=fill",
             "-c:v", "libx264", uploads / "clip.mp4",
         ], check=True)
         with service(binary, root / "data") as address:
             asyncio.run(asyncio.wait_for(exercise(binary, uploads, address), timeout=45))
-    print("MCP upload, translation, revision, soft and burned exports, dubbing and segment bounds passed.")
+    print("MCP upload, translation, revision, soft and burned exports, dubbing, segment bounds and hard subtitle crop passed.")
 
 
 if __name__ == "__main__":

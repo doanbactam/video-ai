@@ -118,6 +118,9 @@ enum Command {
         font: Option<String>,
         #[arg(long)]
         font_size: Option<u32>,
+        /// Crop 1–30 percent from the bottom to remove hard subtitles and fade the new subtitle backdrop.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=30))]
+        cut_bottom_percent: Option<u8>,
         #[arg(long)]
         output: PathBuf,
     },
@@ -246,6 +249,7 @@ async fn main() -> Result<()> {
             crf,
             font,
             font_size,
+            cut_bottom_percent,
             output,
         } => {
             let working = tempfile::tempdir_in(create_parent(&output).await?)?;
@@ -258,6 +262,7 @@ async fn main() -> Result<()> {
                 font: font.as_deref(),
                 font_size,
                 segment: None,
+                cut_bottom_percent,
             };
             if captions
                 .extension()

@@ -21,6 +21,9 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   const exportCancel = get("export-cancel");
   const exportError = get("export-error");
   const exportDownload = get("export-download");
+  const exportCleanup = get("export-cleanup");
+  const cutBottom = get("cut-bottom");
+  const cropGuide = get("crop-guide");
   const workbench = ["media-intro", "media-workspace"].map((id) => document.getElementById(id));
   const speechCard = document.getElementById("speech-card");
   const list = get("cues");
@@ -198,6 +201,8 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
       writeVersions([job.id]);
       current.tracksLoaded = false;
       exportPanel.open = false;
+      exportCleanup.open = false;
+      cutBottom.value = "0";
     }
     current.job = job;
     const sourceVideo = files.find((item) => item.name.startsWith("video.") || item.name.startsWith("audio."));
@@ -655,6 +660,25 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     return span ? { start_ms: span.start, end_ms: span.end } : null;
   }
 
+  function updateCropGuide() {
+    const percent = Number(cutBottom.value);
+    get("crop-value").textContent = percent + "%";
+    cutBottom.setAttribute("aria-valuetext", percent ? percent + "%" : "Tắt");
+    cropGuide.hidden = !percent || !exportPanel.open || !exportCleanup.open || exportCleanup.hidden
+      || media.hidden || !media.videoWidth || !media.videoHeight;
+    if (cropGuide.hidden) return;
+    const scale = Math.min(media.clientWidth / media.videoWidth, media.clientHeight / media.videoHeight);
+    const width = media.videoWidth * scale;
+    const height = media.videoHeight * scale;
+    const keep = (100 - percent) / 100;
+    Object.assign(cropGuide.style, {
+      left: (media.clientWidth - width * keep) / 2 + "px",
+      top: (media.clientHeight - height) / 2 + "px",
+      width: width * keep + "px",
+      height: height * keep + "px",
+    });
+  }
+
   function refreshExport(locked) {
     exportPanel.hidden = !current.exportable && !current.exportJob;
     exportForm.hidden = !current.exportable;
@@ -666,11 +690,13 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     get("export-segment").hidden = !selected || !current.exportable;
     if (get("export-range").textContent !== range) get("export-range").textContent = range;
     exportMode.querySelector('option[value="soft"]').disabled = selected;
-    get("export-format-hint").hidden = exportMode.value === "soft";
+    exportCleanup.hidden = !current.exportable || exportMode.value === "soft";
     get("export-full").disabled = locked;
     const pending = Boolean(exportPending(current.exportJob));
     const blocked = locked || !current.tracksLoaded || pending;
     for (const control of [exportMode, exportTrack, exportAudio, exportButton]) control.disabled = blocked;
+    cutBottom.disabled = blocked || exportCleanup.hidden;
+    updateCropGuide();
     exportButton.disabled = blocked || (selected && !segment);
     exportCancel.hidden = !pending;
     exportCancel.disabled = current.cancellingExport === current.exportJob?.id;
@@ -762,6 +788,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
       segment: selectedSegment(),
       dub: exportAudio.value !== "original",
       keep_background: exportAudio.value === "dubbed",
+      cut_bottom_percent: exportMode.value === "soft" ? null : Number(cutBottom.value) || null,
     };
     current.exportSubmitting = true;
     showExportError("");
@@ -816,6 +843,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     get("video-empty").hidden = false;
     get("video-error").hidden = true;
     get("live-caption").hidden = true;
+    updateCropGuide();
   }
 
   function loadVideo(start = null) {
@@ -922,6 +950,9 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   saveButton.addEventListener("click", saveVersion);
   exportForm.addEventListener("submit", startExport);
   exportMode.addEventListener("change", () => refreshControls());
+  exportPanel.addEventListener("toggle", updateCropGuide);
+  exportCleanup.addEventListener("toggle", updateCropGuide);
+  cutBottom.addEventListener("input", updateCropGuide);
   exportCancel.addEventListener("click", cancelExport);
   get("export-full").addEventListener("click", () => {
     current.exportCue = null;
@@ -965,8 +996,12 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     const time = (event.clientX - bounds.left) / bounds.width * current.waveform.duration_ms;
     loadVideo(Math.max(0, Math.round(time)));
   });
-  if (typeof ResizeObserver === "function") new ResizeObserver(drawWaveform).observe(canvas);
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(drawWaveform).observe(canvas);
+    new ResizeObserver(updateCropGuide).observe(media);
+  }
   media.addEventListener("loadedmetadata", seekLoadedVideo);
+  media.addEventListener("loadedmetadata", updateCropGuide);
   media.addEventListener("timeupdate", syncPreview);
   showCaptions.addEventListener("change", syncPreview);
   media.addEventListener("error", () => {
@@ -975,6 +1010,7 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     get("video-error").hidden = false;
     get("video-wrap").hidden = true;
     get("live-caption").hidden = true;
+    updateCropGuide();
   });
   window.addEventListener("beforeunload", (event) => {
     if (!dirty() && !current.saving && !current.exportSubmitting) return;

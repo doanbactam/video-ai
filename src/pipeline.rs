@@ -76,6 +76,7 @@ pub struct Request {
     pub title: Option<String>,
     pub clips: Option<clips::Options>,
     pub segment: Option<render::Segment>,
+    pub cut_bottom_percent: Option<u8>,
 }
 
 impl Timings {
@@ -106,6 +107,7 @@ impl Request {
             title: None,
             clips: None,
             segment: None,
+            cut_bottom_percent: None,
         }
     }
 
@@ -114,6 +116,13 @@ impl Request {
     }
 
     pub fn validate(&self) -> Result<()> {
+        if let Some(percent) = self.cut_bottom_percent {
+            render::validate_cut_bottom(percent)?;
+            ensure!(
+                self.layout.is_some() && !self.download_only,
+                "bottom crop requires an MP4 layout"
+            );
+        }
         if self.keep_background {
             ensure!(
                 self.dub && !self.download_only && !matches!(self.input, Input::CaptionsOnly),
@@ -472,6 +481,12 @@ pub async fn run(
             notify(Stage::Rendering);
             let stage_start = Instant::now();
             let cues = match (layout, &tracks.translated, &audio) {
+                (Layout::Horizontal, _, _) if request.cut_bottom_percent.is_some() => {
+                    preferred.to_vec()
+                }
+                (Layout::Vertical, _, _) if request.cut_bottom_percent.is_some() => {
+                    subtitle::short_form(preferred)?
+                }
                 (Layout::Vertical, Some(target), None) => {
                     subtitle::short_bilingual(&tracks.source, target)?
                 }
@@ -485,6 +500,7 @@ pub async fn run(
             options.audio = audio.as_deref();
             options.title = request.title.as_deref();
             options.segment = request.segment;
+            options.cut_bottom_percent = request.cut_bottom_percent;
             render::render(
                 video.as_deref().context("render requires a video")?,
                 render::Captions::Cues(&cues),
