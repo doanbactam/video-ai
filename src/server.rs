@@ -501,6 +501,8 @@ async fn submit(
     let mut captions = None;
     let mut source = None;
     let mut target = None;
+    let mut translation_agent = None;
+    let mut glossary = None;
     let mut embed = None;
     let mut download_only = None;
     let mut download_option = None;
@@ -532,6 +534,10 @@ async fn submit(
             Some("input_url") if input_url.is_none() => input_url = Some(read_field(field).await?),
             Some("source") if source.is_none() => source = Some(read_field(field).await?),
             Some("target") if target.is_none() => target = Some(read_field(field).await?),
+            Some("translation_agent") if translation_agent.is_none() => {
+                translation_agent = Some(read_flag(field).await?)
+            }
+            Some("glossary") if glossary.is_none() => glossary = Some(read_field(field).await?),
             Some("embed") if embed.is_none() => embed = Some(read_flag(field).await?),
             Some("download_only") if download_only.is_none() => {
                 download_only = Some(read_flag(field).await?)
@@ -586,6 +592,9 @@ async fn submit(
     request.captions = captions;
     request.source = source.filter(|value| !value.is_empty());
     request.target = target.filter(|value| !value.is_empty());
+    request.translation_agent = translation_agent.unwrap_or(false);
+    request.glossary = crate::provider::parse_glossary(glossary.as_deref().unwrap_or_default())
+        .map_err(ApiError::input)?;
     request.embed = embed.unwrap_or(false);
     request.download_only = download_only.unwrap_or(false);
     request.download_option = download_option.filter(|value| !value.is_empty());

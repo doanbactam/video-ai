@@ -124,6 +124,10 @@ function updateForm() {
   byId("source-language").hidden = captionsOnly || hasCaptions;
   byId("embed-row").hidden = captionsOnly || audioOnly;
   target.disabled = !withSubtitles;
+  const agent = byId("translation-agent");
+  agent.disabled = !withSubtitles || !target.value;
+  byId("translation-agent-options").hidden = agent.disabled;
+  byId("translation-glossary-options").hidden = agent.disabled || !agent.checked;
   source.disabled = !withSubtitles || hasCaptions || captionsOnly;
   for (const [select, custom] of [[target, customTarget], [source, customSource]]) {
     custom.hidden = select.disabled || select.value !== "custom";
@@ -490,6 +494,11 @@ function submitJob(event) {
       return;
     }
     if (targetName) data.append("target", targetName);
+    if (targetName && byId("translation-agent").checked) {
+      data.append("translation_agent", "true");
+      const glossary = byId("translation-glossary").value.trim();
+      if (glossary) data.append("glossary", glossary);
+    }
     const sourceCode = source.value === "custom" ? customSource.value.toLowerCase() : source.value;
     if (sourceCode && !source.disabled) data.append("source", sourceCode);
     if (embed.checked && !embed.disabled) data.append("embed", "true");
@@ -654,6 +663,7 @@ for (const task of [byId("translate-video"), dubbing, downloadOnly]) {
   });
 }
 target.addEventListener("change", updateForm);
+byId("translation-agent").addEventListener("change", updateForm);
 source.addEventListener("change", updateForm);
 videoInput.addEventListener("change", () => {
   selectVideo(videoInput.files[0]);

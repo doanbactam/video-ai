@@ -64,6 +64,19 @@ Trên web, bật **Chỉ tải xuống** rồi chọn **Xem định dạng khả
 
 Trong trình biên tập, dùng **Chọn đoạn để xuất** ở một câu phụ đề để kết xuất khoảng thời gian của câu đó thành MP4 ngang hoặc dọc. Bản xuất dùng mốc của câu sau khi chỉnh sửa, giới hạn đoạn theo thời lượng video và đưa timecode phụ đề về đầu đoạn. Chọn **Chỉ giọng lồng tiếng** hoặc **Lồng tiếng · Giữ nền** khi xuất.
 
+### Dịch và rà soát với AI Agent
+
+Trong **Tác vụ mới**, chọn ngôn ngữ đích và bật **Dịch và rà soát với AI Agent**. Agent lập bảng thuật ngữ từ các đoạn mẫu, dịch từng nhóm câu với ngữ cảnh liền kề và đối chiếu bản nháp với câu gốc trước khi xuất. Ứng dụng kiểm tra số câu, mã câu và giữ mốc thời gian gốc. Bảng thuật ngữ có thể nhập thêm theo dạng `陆灵 = Lục Linh`, mỗi dòng một cặp và tối đa 64 cặp trong 4 KiB. Khi trùng tên gốc, cách viết người dùng nhập được ưu tiên.
+
+Chế độ này dùng cấu hình dịch hiện có (`TRANSLATION_*`). Mỗi nhóm cần một lượt dịch và một lượt rà soát, cùng một lượt lập thuật ngữ cho cả tác vụ nếu bảng nhập chưa đủ 64 mục. Chế độ mặc định vẫn dịch một lượt cho mỗi nhóm.
+
+```sh
+opencreator run --captions goc.srt --source zh --target Vietnamese \
+  --translation-agent --glossary ten-rieng.txt --output output/dich-ai
+```
+
+Qua MCP, truyền `translation_agent: true` và tùy chọn `glossary` dạng chuỗi vào `start_job`.
+
 Với phụ đề đã in ở đáy video, chọn MP4 và mở **Bỏ phụ đề in sẵn ở mép dưới**. Điều chỉnh mức cắt đến khi chữ cũ nằm ngoài khung nét đứt, rồi xuất đoạn hoặc cả video với bản dịch đã chọn. Video giữ tỷ lệ khung hình và in phụ đề mới trên nền chuyển sắc mỏng. Với CLI, dùng `opencreator render --input video.mp4 --captions ban-dich.srt --cut-bottom-percent 11 --output video-viet.mp4`. Tùy chọn này xử lý phụ đề nằm trong dải bị cắt. Chữ ở giữa khung hoặc các góc cần xử lý theo cảnh.
 
 Bước giữ nền cần `demucs` và mô hình `htdemucs`, cùng dịch vụ TTS đã cấu hình. Cài Demucs trong môi trường Python có PyTorch/TorchAudio tương thích và thêm binary vào `PATH`. Lượt đầu có thể tải mô hình. Có thể cấu hình worker khác qua `OPENCREATOR_BACKGROUND_SEPARATOR`, một executable nhận hai đối số đường dẫn WAV nguồn và WAV phần nền. WAV phần nền phải khớp thời lượng WAV nguồn. MKV và MP4 dùng giọng lồng tiếng đã chọn. Khi có âm thanh nguồn và chọn giữ nền, bản xuất dùng `dubbed-mix.m4a` chứa giọng lồng tiếng và phần nền. Video không có track âm thanh dùng trực tiếp giọng lồng tiếng. Chất lượng tách lời thoại thay đổi theo độ chồng lấp của tiếng nói, tiếng hát và các âm thanh khác.

@@ -35,13 +35,28 @@ class ModelHandler(BaseHTTPRequestHandler):
         assert self.path == "/v1/chat/completions"
         prompt = json.loads(request["messages"][-1]["content"])
         assert prompt["target_language"] == "vi"
-        cues = [
-            {"id": cue["id"], "text": "Bản dịch thử."}
-            for cue in prompt["cues"]
-        ]
-        response = json.dumps({"choices": [{"message": {"content": json.dumps({
-            "translations": cues,
-        })}, "finish_reason": "stop"}]}).encode()
+        if "subtitle_excerpts" in prompt:
+            assert prompt["source_language"] == "zh"
+            assert prompt["user_glossary"] == [{"source": "陆灵", "target": "Lục Linh"}]
+            payload = {"terms": [{"source": "陆灵", "target": "Wrong proposed name"}]}
+        elif "before" in prompt:
+            assert prompt["source_language"] == "zh"
+            assert prompt["glossary"] == [{"source": "陆灵", "target": "Lục Linh"}]
+            assert prompt["before"] or prompt["after"]
+            assert all(cue["duration_ms"] == 500 for cue in prompt["cues"])
+            if "draft" in prompt:
+                assert [entry["text"] for entry in prompt["draft"]] == ["Bản nháp."] * len(prompt["cues"])
+                translated = "Lục Linh."
+            else:
+                translated = "Bản nháp."
+            payload = {"translations": [
+                {"id": cue["id"], "text": translated} for cue in reversed(prompt["cues"])
+            ]}
+        else:
+            payload = {"translations": [
+                {"id": cue["id"], "text": "Bản dịch thử."} for cue in prompt["cues"]
+            ]}
+        response = json.dumps({"choices": [{"message": {"content": json.dumps(payload)}, "finish_reason": "stop"}]}).encode()
         self.respond(response, "application/json")
 
     def respond(self, response, content_type):
@@ -114,6 +129,30 @@ async def exercise(binary, work, address):
 
             for path in ("../outside.srt", "outside-link.srt"):
                 await call("start_job", {"caption_path": path}, rejected=True)
+
+            for fields in (
+                {"translation_agent": True},
+                {"target": "vi", "glossary": "陆灵 = Lục Linh"},
+                {"target": "vi", "translation_agent": True, "glossary": "陆灵"},
+            ):
+                await call("start_job", {"caption_path": "source.srt", **fields}, rejected=True)
+
+            # Twenty-five cues force a second batch with preceding context.
+            (work / "agent.srt").write_text("\n".join(
+                f"{index + 1}\n00:00:{index:02d},000 --> 00:00:{index:02d},500\n陆灵\n"
+                for index in range(25)
+            ), encoding="utf-8")
+            queued = await call("start_job", {
+                "caption_path": "agent.srt", "source": "zh", "target": "vi",
+                "translation_agent": True, "glossary": "陆灵 = Lục Linh",
+            })
+            reviewed_job = await wait(queued["id"])
+            reviewed = await call("get_cues", {"job_id": reviewed_job["id"]})
+            assert len(reviewed["cues"]) == 25
+            for index, cue in enumerate(reviewed["cues"]):
+                assert cue["translated"] == {
+                    "start_ms": index * 1000, "end_ms": index * 1000 + 500, "text": "Lục Linh.",
+                }
 
             for platform, url in (
                 ("youtube", "Xem thử https://youtu.be/BaW_jenozKc?si=share"),

@@ -277,6 +277,12 @@ impl Service {
         if let Some(target) = args.target {
             form = form.text("target", target);
         }
+        if args.translation_agent {
+            form = form.text("translation_agent", "true");
+        }
+        if let Some(glossary) = args.glossary {
+            form = form.text("glossary", glossary);
+        }
         form = form.text("download_only", args.download_only.to_string());
         if let Some(option) = args.download_option {
             form = form.text("download_option", option);
@@ -422,6 +428,9 @@ struct Start {
     source: Option<String>,
     target: Option<String>,
     #[serde(default)]
+    translation_agent: bool,
+    glossary: Option<String>,
+    #[serde(default)]
     download_only: bool,
     download_option: Option<String>,
 }
@@ -500,8 +509,8 @@ fn tools() -> Vec<Value> {
     vec![
         tool(
             "start_job",
-            "Queue a download, transcription, or translation. To download a specific format, pass download_only and an option ID from inspect_video. Poll get_job for results. A local path is relative to the configured input directory.",
-            json!({"url":field(),"media_path":field(),"caption_path":field(),"source":field(),"target":field(),"download_only":{"type":"boolean"},"download_option":field()}),
+            "Queue a download, transcription, or translation. Enable translation_agent for terminology, contextual drafting and AI review. To download a specific format, pass download_only and an option ID from inspect_video. Poll get_job for results. A local path is relative to the configured input directory.",
+            json!({"url":field(),"media_path":field(),"caption_path":field(),"source":field(),"target":field(),"translation_agent":{"type":"boolean"},"glossary":{"type":"string","description":"Optional, one source = translation pair per line, with translation_agent enabled."},"download_only":{"type":"boolean"},"download_option":field()}),
             &[],
             false,
         ),

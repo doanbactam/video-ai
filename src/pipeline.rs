@@ -65,6 +65,8 @@ pub struct Request {
     pub captions: Option<PathBuf>,
     pub source: Option<String>,
     pub target: Option<String>,
+    pub translation_agent: bool,
+    pub glossary: Vec<crate::provider::GlossaryTerm>,
     pub embed: bool,
     pub download_only: bool,
     pub download_option: Option<String>,
@@ -97,6 +99,8 @@ impl Request {
             captions: None,
             source: None,
             target: None,
+            translation_agent: false,
+            glossary: Vec::new(),
             embed: false,
             download_only: false,
             download_option: None,
@@ -119,6 +123,19 @@ impl Request {
     }
 
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.translation_agent
+                || (!self.download_only
+                    && self
+                        .target
+                        .as_deref()
+                        .is_some_and(|target| !target.trim().is_empty())),
+            "AI translation review requires a target language"
+        );
+        ensure!(
+            self.glossary.is_empty() || self.translation_agent,
+            "glossary requires AI translation review"
+        );
         if let Some(percent) = self.cut_bottom_percent {
             render::validate_cut_bottom(percent)?;
             ensure!(
@@ -401,7 +418,13 @@ pub async fn run(
             let stage_start = Instant::now();
             let cues = provider
                 .context("translation is not configured")?
-                .translate(&source, &target)
+                .translate(
+                    &source,
+                    &target,
+                    request.source.as_deref(),
+                    request.translation_agent,
+                    request.glossary,
+                )
                 .await?;
             timings.translating = Some(elapsed(stage_start));
             Some(cues)

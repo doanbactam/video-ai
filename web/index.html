@@ -131,6 +131,18 @@
                   <input id="source-custom" type="text" maxlength="12" pattern="[A-Za-z0-9-]{1,12}" placeholder="Ví dụ it" aria-label="Mã ngôn ngữ gốc" autocomplete="off" hidden disabled>
                 </div>
               </div>
+              <div id="translation-agent-options">
+                <label class="check-row">
+                  <input id="translation-agent" type="checkbox">
+                  Dịch và rà soát với AI Agent
+                </label>
+                <div id="translation-glossary-options" hidden>
+                  <p class="hint">AI Agent thống nhất thuật ngữ, dịch theo ngữ cảnh và đối chiếu lại từng câu. Chế độ này gửi thêm yêu cầu tới nhà cung cấp dịch.</p>
+                  <label for="translation-glossary">Bảng tên và thuật ngữ (tùy chọn)</label>
+                  <textarea id="translation-glossary" rows="3" maxlength="4096" placeholder="陆灵 = Lục Linh&#10;乔墨雨 = Kiều Mặc Vũ"></textarea>
+                  <p class="hint">Mỗi dòng nhập một cặp theo dạng “chữ gốc = bản dịch”.</p>
+                </div>
+              </div>
               <div id="dubbing-options" class="dubbing-options" hidden>
                 <div class="dubbing-voice">
                   <label for="dub-voice">Giọng lồng tiếng</label>

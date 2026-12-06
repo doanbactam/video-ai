@@ -52,6 +52,12 @@ enum Command {
         /// Language name or code. Omit to keep the original language.
         #[arg(long, value_name = "LANGUAGE")]
         target: Option<String>,
+        /// Use the AI agent to prepare terminology, draft subtitles and review the translation.
+        #[arg(long, requires = "target")]
+        translation_agent: bool,
+        /// Glossary file with one "source = translation" pair per line.
+        #[arg(long, value_name = "FILE", requires = "translation_agent")]
+        glossary: Option<PathBuf>,
         /// Add a selectable subtitle track to a Matroska copy of the video.
         #[arg(long)]
         embed: bool,
@@ -176,6 +182,8 @@ async fn main() -> Result<()> {
             captions,
             source,
             target,
+            translation_agent,
+            glossary,
             embed,
             caption_source,
             dub,
@@ -209,6 +217,17 @@ async fn main() -> Result<()> {
             request.captions = captions;
             request.source = optional_text(source);
             request.target = optional_text(target);
+            request.translation_agent = translation_agent;
+            if let Some(path) = glossary {
+                ensure!(
+                    fs::metadata(&path).await?.len() <= 4096,
+                    "translation glossary exceeds 4096 bytes"
+                );
+                let text = fs::read_to_string(&path)
+                    .await
+                    .context("read translation glossary")?;
+                request.glossary = provider::parse_glossary(&text)?;
+            }
             request.embed = embed;
             request.caption_source = caption_source;
             request.dub = dub;
