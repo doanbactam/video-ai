@@ -3,20 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f6f9">
+  <meta name="theme-color" content="#f3f7f8">
   <title>Soạn thảo · OpenCreator</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/workspace.css">
   <script defer src="/workspace.js"></script>
 </head>
-<body>
-  <header class="site-header">
-    <div class="header-inner writing-header">
-      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>OpenCreator</a>
-      <nav aria-label="Công cụ"><a href="/">Video và phụ đề</a><a href="/workspace" aria-current="page">Soạn thảo</a></nav>
-    </div>
-  </header>
-  <main id="writing-workspace" class="writing-main">
+<body class="studio-page">
+  <!-- studio-nav -->
+  <main id="studio-main" class="writing-main" tabindex="-1">
     <div class="intro">
       <h1>Soạn thảo nội dung</h1>
       <p>Viết bài, bài đăng và kịch bản bằng tư liệu của bạn. Các phiên bản được lưu trong dự án.</p>
@@ -69,6 +64,7 @@
         <div class="card writing-empty" id="writing-empty">
           <h2>Bắt đầu từ một dự án</h2>
           <p>Tạo dự án và tài liệu để mở bàn soạn thảo.</p>
+          <button type="button" id="writing-start" class="button-outline">Tạo dự án</button>
         </div>
         <div class="card writing-form-card" id="writing-fields" hidden>
           <div class="writing-card-head"><h2 id="active-document"></h2><span id="active-kind" class="writing-hint"></span></div>

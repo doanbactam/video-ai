@@ -1,0 +1,12 @@
+[package]
+name = "opencreator-studio"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1"
+tauri = { version = "2", default-features = false, features = ["wry", "compression", "common-controls-v6"] }

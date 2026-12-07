@@ -233,12 +233,7 @@ pub fn routes(bind: SocketAddr) -> Router {
     Router::new()
         .route(
             "/settings",
-            get(|| async {
-                asset(
-                    "text/html; charset=utf-8",
-                    include_str!("../web/settings.html"),
-                )
-            }),
+            get(|| async { crate::ui::studio("/settings") }),
         )
         .route(
             "/settings.css",

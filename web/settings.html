@@ -3,26 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f6f9">
+  <meta name="theme-color" content="#f3f7f8">
   <title>OpenCreator · Cài đặt dịch vụ</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/settings.css">
   <script src="/settings.js" defer></script>
 </head>
-<body>
-  <header class="site-header">
-    <div class="header-inner">
-      <a class="brand" href="/">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <span>OpenCreator</span>
-      </a>
-      <nav class="primary-nav" aria-label="Công cụ">
-        <a href="/">Dịch video</a>
-        <a href="/workspace">Không gian viết</a>
-      </nav>
-    </div>
-  </header>
-  <main class="settings-page">
+<body class="studio-page">
+  <!-- studio-nav -->
+  <main id="studio-main" tabindex="-1" class="settings-page">
     <header class="intro settings-intro">
       <div>
         <h1>Cài đặt dịch vụ</h1>
@@ -33,11 +22,6 @@
 
     <p id="settings-message" class="settings-message" role="status">Đang tải cài đặt…</p>
     <p id="settings-readonly" class="settings-notice" hidden>Trang xem trước chỉ đọc. Mở ứng dụng trên địa chỉ localhost để chỉnh sửa.</p>
-
-    <section class="settings-section" aria-labelledby="media-title" hidden id="tools-section">
-      <h2 id="media-title">Công cụ trên máy</h2>
-      <ul id="settings-tools" class="settings-tools"></ul>
-    </section>
 
     <form id="settings-form" class="settings-section" hidden>
       <h2>Dịch vụ AI</h2>
@@ -51,6 +35,11 @@
         <button class="settings-submit" type="submit" id="settings-save" disabled>Lưu thay đổi</button>
       </section>
     </form>
+
+    <details class="card settings-section diagnostics" id="tools-section" hidden>
+      <summary>Công cụ trên máy</summary>
+      <ul id="settings-tools" class="settings-tools"></ul>
+    </details>
   </main>
 </body>
 </html>

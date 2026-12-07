@@ -23,8 +23,6 @@ const previewCard = byId("preview-card");
 const previewScreen = byId("preview-screen");
 const previewMessage = byId("preview-message");
 const captionRow = byId("caption-row");
-const toolSwitcher = byId("tool-switcher");
-const speechCard = byId("speech-card");
 const dropZone = byId("drop-zone");
 const artifacts = byId("artifacts");
 const progress = byId("job-progress");
@@ -123,6 +121,7 @@ function updateForm() {
   byId("subtitle-settings").hidden = !withSubtitles;
   byId("source-language").hidden = captionsOnly || hasCaptions;
   byId("embed-row").hidden = captionsOnly || audioOnly;
+  byId("media-options").hidden = captionsOnly;
   target.disabled = !withSubtitles;
   const agent = byId("translation-agent");
   agent.disabled = !withSubtitles || !target.value;
@@ -339,7 +338,8 @@ function renderStatus() {
   setText(cancelButton, state.upload ? (state.uploadComplete ? "Dừng chờ" : "Dừng tải lên") : "Hủy tác vụ");
   retryButton.hidden = !job || state.misses < 2 || !active;
 
-  let status = "Chưa có kết quả.";
+  byId("result-empty").hidden = Boolean(job || state.upload || state.actionError);
+  let status = "";
   if (state.upload) {
     status = state.uploadComplete ? "Đang gửi yêu cầu xử lý." : "Đang tải dữ liệu lên.";
   } else if (active) {
@@ -350,7 +350,7 @@ function renderStatus() {
     status = stages[phase];
   }
   const statusText = byId("job-status");
-  statusText.classList.toggle("sr-only", phase === "done" || phase === "failed");
+  statusText.dataset.phase = state.upload ? "uploading" : phase || "";
   setText(statusText, status);
   showError(byId("job-error"), phase === "failed" ? serverError(job, 500) : state.actionError);
   updateForm();
@@ -626,30 +626,6 @@ byId("sample").addEventListener("click", () => {
   urlInput.focus();
   showError(byId("form-error"), "");
 });
-document.addEventListener("click", (event) => {
-  if (!toolSwitcher.contains(event.target)) toolSwitcher.open = false;
-});
-toolSwitcher.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || !toolSwitcher.open) return;
-  toolSwitcher.open = false;
-  toolSwitcher.querySelector("summary").focus();
-});
-function openSpeech() {
-  speechCard.hidden = false;
-  speechCard.open = true;
-  toolSwitcher.open = false;
-  byId("speech-text").focus();
-}
-byId("open-speech").addEventListener("click", () => {
-  subtitleEditor.showResults();
-  openSpeech();
-});
-speechCard.addEventListener("toggle", () => {
-  if (speechCard.open) return;
-  const hadFocus = speechCard.contains(document.activeElement);
-  speechCard.hidden = true;
-  if (hadFocus) toolSwitcher.querySelector("summary").focus();
-});
 for (const task of [byId("translate-video"), dubbing, downloadOnly]) {
   task.addEventListener("change", () => {
     if (onlyDownloading()) state.workMode = state.mode;
@@ -708,4 +684,13 @@ const subtitleEditor = window.createSubtitleEditor((job) => {
 });
 updateForm();
 restoreJob();
-if (location.hash === "#speech-card") openSpeech();
+
+window.addEventListener("studio:open-job", (event) => {
+  if (!validId(event.detail) || state.job?.id === event.detail) return;
+  if (busy() || !subtitleEditor.allowNewJob()) return;
+  state.jobVideo = null;
+  state.job = { id: event.detail, stage: "queued" };
+  state.misses = 0;
+  renderStatus();
+  refreshStatus();
+});

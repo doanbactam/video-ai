@@ -25,7 +25,6 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
   const cutBottom = get("cut-bottom");
   const cropGuide = get("crop-guide");
   const workbench = ["media-intro", "media-workspace"].map((id) => document.getElementById(id));
-  const speechCard = document.getElementById("speech-card");
   const list = get("cues");
   const media = get("video");
   const waveform = get("waveform");
@@ -236,7 +235,6 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     media.pause();
     panel.hidden = true;
     for (const section of workbench) section.hidden = false;
-    speechCard.hidden = !speechCard.open;
     if (focus) {
       openButton.focus({ preventScroll: true });
       openButton.scrollIntoView({ block: "center" });
@@ -285,7 +283,6 @@ window.createSubtitleEditor = function createSubtitleEditor(selectJob) {
     if (!current.job) return;
     panel.hidden = false;
     for (const section of workbench) section.hidden = true;
-    speechCard.hidden = true;
     heading.focus({ preventScroll: true });
     panel.scrollIntoView({ block: "start" });
     if (current.rows.length && !content.hidden) return;

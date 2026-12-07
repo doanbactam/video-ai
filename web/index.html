@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f6f9">
+  <meta name="theme-color" content="#f3f7f8">
   <title>OpenCreator · Dịch video và phụ đề</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/editor.css">
@@ -11,30 +11,15 @@
   <script src="/languages.js" defer></script>
   <script src="/media-controls.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/studio.js" defer></script>
 </head>
-<body class="media-page">
-  <header class="site-header">
-    <div class="header-inner">
-      <a class="brand" href="/">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <span>OpenCreator</span>
-      </a>
-      <details class="tool-switcher" id="tool-switcher">
-        <summary>Công cụ</summary>
-        <nav aria-label="Công cụ">
-          <a href="#speech-card" id="open-speech">Tạo giọng đọc</a>
-          <a href="/workspace">Không gian viết</a>
-          <a href="/agent">Agent</a>
-          <a href="/schedules">Lịch tác vụ</a>
-          <a href="/extensions">Skills</a>
-          <a href="/settings">Cài đặt</a>
-        </nav>
-      </details>
-    </div>
-  </header>
-  <main>
+<body class="studio-page media-page">
+  <!-- studio-nav -->
+  <main id="studio-main" tabindex="-1">
+    <div id="video-view">
     <div class="intro" id="media-intro">
       <h1>Xử lý video</h1>
+      <p>Tải video, dịch phụ đề hoặc lồng tiếng trong cùng một nơi.</p>
     </div>
     <div class="workspace" id="media-workspace">
       <section class="card settings" aria-labelledby="settings-title">
@@ -45,17 +30,27 @@
           <fieldset id="job-fields">
             <legend class="sr-only">Thiết lập tác vụ</legend>
             <fieldset class="task-picker">
-              <legend class="sr-only">Loại tác vụ</legend>
-              <label><input class="sr-only" name="task_mode" type="radio" id="translate-video" checked><span>Phụ đề</span></label>
-              <label><input class="sr-only" name="task_mode" type="radio" id="dub-video"><span>Lồng tiếng</span></label>
-              <label><input class="sr-only" name="task_mode" type="radio" id="download-only"><span>Tải xuống</span></label>
+              <legend>Chọn việc bạn muốn làm</legend>
+              <label>
+                <input class="sr-only" name="task_mode" type="radio" id="translate-video" checked>
+                <span class="task-tile"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z M7 11h4m2 0h4M7 15h6m2 0h2"/></svg><strong>Phụ đề</strong><small>Tạo hoặc dịch</small></span>
+              </label>
+              <label>
+                <input class="sr-only" name="task_mode" type="radio" id="dub-video">
+                <span class="task-tile"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4m4-7v10m3-14v18m3-14v10m4-7v4"/></svg><strong>Lồng tiếng</strong><small>Thêm giọng đọc</small></span>
+              </label>
+              <label>
+                <input class="sr-only" name="task_mode" type="radio" id="download-only">
+                <span class="task-tile"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 16v4h14v-4"/></svg><strong>Tải xuống</strong><small>Video, tiếng hoặc sub</small></span>
+              </label>
             </fieldset>
+            <h3 class="form-section-title">Nguồn đầu vào</h3>
             <div id="source-tabs" class="source-tabs" role="tablist" aria-label="Nguồn video">
               <button id="url-tab" type="button" role="tab" aria-selected="true" aria-controls="url-panel">
                 Liên kết
               </button>
               <button id="file-tab" type="button" role="tab" aria-selected="false" aria-controls="file-panel" tabindex="-1">
-                Video / âm thanh
+                Tệp trên máy
               </button>
               <button id="captions-tab" type="button" role="tab" aria-selected="false" aria-controls="captions-panel" tabindex="-1">
                 Tệp phụ đề
@@ -63,8 +58,9 @@
             </div>
             <div class="source-panel" id="url-panel" role="tabpanel" aria-labelledby="url-tab">
               <label for="input-url">Liên kết video</label>
-              <input id="input-url" name="input_url" type="text" inputmode="url" maxlength="4096" placeholder="Dán link hoặc nội dung chia sẻ" autocomplete="off" spellcheck="false" required>
+              <input id="input-url" name="input_url" type="text" inputmode="url" maxlength="4096" placeholder="Dán liên kết video hoặc nội dung chia sẻ" autocomplete="off" spellcheck="false" required>
               <div class="input-actions">
+                <span class="hint">YouTube, Bilibili, Douyin</span>
                 <button class="text-button" type="button" id="sample">Dùng video mẫu</button>
               </div>
               <div id="download-options" hidden>
@@ -91,6 +87,7 @@
             <div class="source-panel" id="captions-panel" role="tabpanel" aria-labelledby="captions-tab" hidden></div>
 
             <div id="subtitle-settings" class="subtitle-settings">
+              <h3 class="form-section-title">Ngôn ngữ và đầu ra</h3>
               <div class="language-row">
                 <div>
                   <label for="target">Dịch sang</label>
@@ -134,10 +131,10 @@
               <div id="translation-agent-options">
                 <label class="check-row">
                   <input id="translation-agent" type="checkbox">
-                  Dịch và rà soát với AI Agent
+                  <span><strong>Rà soát với AI Agent</strong><small>Dịch theo ngữ cảnh và giữ nhất quán tên riêng.</small></span>
                 </label>
                 <div id="translation-glossary-options" hidden>
-                  <p class="hint">AI Agent thống nhất thuật ngữ, dịch theo ngữ cảnh và đối chiếu lại từng câu. Chế độ này gửi thêm yêu cầu tới nhà cung cấp dịch.</p>
+                  <p class="hint">Agent dịch và rà soát qua hai lượt cho mỗi nhóm câu.</p>
                   <label for="translation-glossary">Bảng tên và thuật ngữ (tùy chọn)</label>
                   <textarea id="translation-glossary" rows="3" maxlength="4096" placeholder="陆灵 = Lục Linh&#10;乔墨雨 = Kiều Mặc Vũ"></textarea>
                   <p class="hint">Mỗi dòng nhập một cặp theo dạng “chữ gốc = bản dịch”.</p>
@@ -217,7 +214,12 @@
             <h2 id="results-title" tabindex="-1">Kết quả</h2>
           </div>
           <div class="results-body">
-            <p id="job-status" class="status-text" role="status" aria-atomic="true">Chưa có kết quả.</p>
+            <div class="result-empty" id="result-empty">
+              <span class="empty-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4z M7 4h10m-9 8h8m-8 4h5"/></svg></span>
+              <p>Chưa có kết quả</p>
+              <span>Chọn nguồn và chạy tác vụ. Tệp hoàn tất sẽ xuất hiện ở đây.</span>
+            </div>
+            <p id="job-status" class="status-text" role="status" aria-atomic="true"></p>
             <progress id="job-progress" aria-label="Tiến độ tải media lên" hidden></progress>
             <div class="job-actions">
               <button class="button-outline" id="cancel-job" type="button" hidden>Hủy tác vụ</button>
@@ -229,11 +231,6 @@
             <details id="extra-files" hidden>
               <summary>Tệp bổ sung</summary>
               <ul class="artifacts" id="extra-artifacts" aria-label="Tệp bổ sung"></ul>
-            </details>
-            <details id="job-history">
-              <summary>Tác vụ gần đây</summary>
-              <p id="history-status" class="hint" role="status"></p>
-              <ul id="history-jobs" class="history-jobs"></ul>
             </details>
             <details id="timings" hidden>
               <summary>Thời gian xử lý</summary>
@@ -251,6 +248,11 @@
           </div>
           <p id="preview-message" class="hint" role="status" hidden></p>
         </section>
+        <details class="card history-card" id="job-history">
+          <summary>Tác vụ gần đây</summary>
+          <p id="history-status" class="hint" role="status"></p>
+          <ul id="history-jobs" class="history-jobs"></ul>
+        </details>
       </div>
     </div>
     <section class="card subtitle-editor" id="subtitle-editor" aria-labelledby="subtitle-editor-title" hidden>
@@ -373,8 +375,14 @@
         </div>
       </div>
     </section>
-    <details class="card speech-card" id="speech-card" hidden>
-      <summary>Chuyển văn bản thành giọng đọc</summary>
+    </div>
+    <section id="speech-view" hidden>
+      <div class="intro">
+        <h1>Tạo giọng đọc</h1>
+        <p>Chuyển văn bản thành âm thanh và tải về dưới dạng MP3.</p>
+      </div>
+      <details class="card speech-card" id="speech-card" hidden>
+      <summary>Văn bản và giọng đọc</summary>
       <form id="speech-form">
         <label for="speech-text">Văn bản</label>
         <textarea id="speech-text" rows="4" maxlength="4096" required></textarea>
@@ -389,7 +397,7 @@
           <div><label for="speech-speed">Tốc độ</label><input id="speech-speed" type="number" min="0.25" max="4" step="0.05" value="1"></div>
           <div id="speech-instructions-row"><label for="speech-instructions">Cách đọc</label><input id="speech-instructions" type="text" maxlength="500" placeholder="Ví dụ bình tĩnh, ngắt câu rõ"></div>
         </div>
-        <button class="button-outline" id="speech-submit" type="submit">Tạo giọng đọc</button>
+        <button class="primary-button" id="speech-submit" type="submit">Tạo giọng đọc</button>
         <p class="hint provider-setup" id="speech-provider-setup" hidden>ElevenLabs cần API key. <a href="/settings">Mở cài đặt giọng đọc</a></p>
         <p class="hint" id="speech-status" role="status"></p>
         <div id="speech-result" hidden>
@@ -397,7 +405,15 @@
           <a id="speech-download" class="text-button" download="narration.mp3">Tải MP3</a>
         </div>
       </form>
-    </details>
+      </details>
+    </section>
+    <div id="studio-panels" hidden>
+      <p id="studio-loading" class="hint" role="status" hidden>Đang tải công cụ…</p>
+      <div id="studio-panel-error" class="card" hidden>
+        <p role="alert">Không mở được công cụ này.</p>
+        <button id="studio-panel-retry" type="button" class="button-outline">Thử lại</button>
+      </div>
+    </div>
   </main>
 </body>
 </html>

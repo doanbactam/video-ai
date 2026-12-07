@@ -3,7 +3,7 @@
 const element = (id) => document.getElementById(id);
 const printButton = element('print-document');
 if (printButton) printButton.addEventListener('click', () => window.print());
-if (element('writing-workspace')) initWorkspace();
+if (element('studio-main')) initWorkspace();
 
 function initWorkspace() {
   const base = '/api/workspace';
@@ -135,6 +135,7 @@ function initWorkspace() {
     element('writing-output-pane').hidden = !available;
     element('history-section').hidden = !available;
     element('writing-empty').hidden = available;
+    element('writing-start').textContent = projectId ? 'Tạo tài liệu' : 'Tạo dự án';
     if (!available) {
       const title = element('writing-empty').querySelector('h2');
       const message = element('writing-empty').querySelector('p');
@@ -253,6 +254,10 @@ function initWorkspace() {
 
   function report(error) { announce(error.message || 'Có lỗi khi truy cập máy chủ.', true); }
 
+  element('writing-start').addEventListener('click', () => {
+    element(projectId ? 'document-details' : 'project-details').open = true;
+    element(projectId ? 'document-title' : 'project-title').focus();
+  });
   projectList.addEventListener('change', () => selectProject(projectList.value).catch(report));
   documentList.addEventListener('change', () => selectDocument(documentList.value).catch(report));
   output.addEventListener('input', () => { setBusy(); setExports(); });

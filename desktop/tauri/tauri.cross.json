@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "binaries/WebView2Loader.dll": "WebView2Loader.dll"
+    }
+  }
+}

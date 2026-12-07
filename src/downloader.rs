@@ -1164,6 +1164,13 @@ fn yt_dlp(source: &Source) -> Result<(Command, Option<tempfile::NamedTempFile>)>
         "--use-extractors",
         source.platform.extractors(),
     ]);
+    if let Some(deno) = std::env::var_os("OPENCREATOR_DENO_PATH") {
+        let mut runtime = std::ffi::OsString::from("deno:");
+        runtime.push(deno);
+        command
+            .args(["--no-js-runtimes", "--js-runtimes"])
+            .arg(runtime);
+    }
     if source.platform == Platform::Douyin
         && let Some(directory) = std::env::var_os("OPENCREATOR_DOUYIN_PLUGIN_DIR")
     {

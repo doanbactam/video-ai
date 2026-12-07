@@ -245,12 +245,7 @@ pub fn routes(data: PathBuf) -> Result<Router> {
     Ok(api
         .route(
             "/workspace",
-            get(|| async {
-                asset(
-                    "text/html; charset=utf-8",
-                    include_str!("../web/workspace.html"),
-                )
-            }),
+            get(|| async { crate::ui::studio("/workspace") }),
         )
         .route(
             "/workspace.js",

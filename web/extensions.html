@@ -1,6 +1,67 @@
-<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Skills và bộ nhớ · OpenCreator</title><link rel="stylesheet" href="/styles.css"><script src="/extensions.js" defer></script></head>
-<body><header class="site-header"><div class="header-inner"><a class="brand" href="/">OpenCreator</a><nav class="primary-nav"><a href="/agent">Agent</a><a href="/settings">Cài đặt</a></nav></div></header>
-<main><h1>Skills và bộ nhớ</h1><p role="status" id="status"></p><div class="workspace">
-<section class="card speech-card"><form id="skill-form"><h2>Skills</h2><ul id="skills"></ul><label for="skill-id">Mã Skill</label><input id="skill-id" required pattern="[A-Za-z0-9_-]+"><label for="skill-title">Tên</label><input id="skill-title" required><label for="skill-description">Mô tả</label><input id="skill-description"><label for="skill-body">Nội dung SKILL.md</label><textarea id="skill-body" required rows="6"></textarea><button class="button-outline">Thêm Skill</button></form></section>
-<section class="card speech-card" id="memory"><form id="note-form"><h2>Bộ nhớ</h2><ul id="notes"></ul><input id="note-id" type="hidden"><label for="note-title">Tiêu đề</label><input id="note-title" required><label for="note-text">Bộ nhớ</label><textarea id="note-text" required rows="5"></textarea><label for="note-project">ID dự án (tùy chọn)</label><input id="note-project"><label for="note-thread">ID hội thoại (tùy chọn)</label><input id="note-thread"><label class="check-row"><input id="note-active" type="checkbox"> Cho phép Agent dùng làm tư liệu khi bật bộ nhớ</label><button class="button-outline">Lưu bộ nhớ</button><button class="text-button" id="note-new" type="button">Thêm bộ nhớ mới</button></form></section>
-</div><section class="card speech-card"><h2>Cấu hình MCP của Codex</h2><button class="button-outline" type="button" id="mcp-load">Đọc danh sách MCP</button><p id="mcp-status" role="status"></p><ul id="mcp-list"></ul></section></main></body></html>
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3f7f8">
+  <title>Kỹ năng và bộ nhớ · OpenCreator</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/extensions.js" defer></script>
+</head>
+<body class="studio-page">
+  <!-- studio-nav -->
+  <main id="studio-main" tabindex="-1">
+    <header class="intro">
+      <h1>Kỹ năng và bộ nhớ</h1>
+      <p>Quản lý hướng dẫn và ghi chú để dùng trong hội thoại AI Agent.</p>
+    </header>
+    <p class="extension-status" role="status" id="status"></p>
+    <div class="extensions-grid">
+      <section class="card extension-card" aria-labelledby="skills-title">
+        <h2 id="skills-title">Kỹ năng</h2>
+        <p id="skills-empty" class="hint" hidden>Chưa có kỹ năng nào.</p>
+        <ul id="skills" class="extension-list"></ul>
+        <details id="skill-editor">
+          <summary>Thêm kỹ năng</summary>
+          <form id="skill-form" class="extension-form">
+            <div><label for="skill-id">Mã kỹ năng</label><input type="text" id="skill-id" required pattern="[A-Za-z0-9_-]+"></div>
+            <div><label for="skill-title">Tên</label><input type="text" id="skill-title" required></div>
+            <div><label for="skill-description">Mô tả</label><input type="text" id="skill-description"></div>
+            <div><label for="skill-body">Nội dung SKILL.md</label><textarea id="skill-body" required rows="6"></textarea></div>
+            <button type="submit" class="primary-button">Lưu kỹ năng</button>
+          </form>
+        </details>
+      </section>
+      <section class="card extension-card" id="memory" aria-labelledby="memory-title">
+        <h2 id="memory-title">Bộ nhớ</h2>
+        <p id="notes-empty" class="hint" hidden>Chưa có ghi chú nào.</p>
+        <ul id="notes" class="extension-list"></ul>
+        <details id="note-editor">
+          <summary id="note-editor-label">Thêm ghi chú</summary>
+          <form id="note-form" class="extension-form">
+            <input id="note-id" type="hidden">
+            <div><label for="note-title">Tiêu đề</label><input type="text" id="note-title" required></div>
+            <div><label for="note-text">Nội dung</label><textarea id="note-text" required rows="5"></textarea></div>
+            <details class="extension-scope">
+              <summary>Giới hạn phạm vi (tùy chọn)</summary>
+              <div><label for="note-project">ID dự án</label><input type="text" id="note-project"></div>
+              <div><label for="note-thread">ID hội thoại</label><input type="text" id="note-thread"></div>
+            </details>
+            <label class="check-row"><input id="note-active" type="checkbox"> Cho phép Agent dùng ghi chú khi bật bộ nhớ</label>
+            <div class="extension-actions">
+              <button type="submit" class="primary-button">Lưu ghi chú</button>
+              <button class="button-outline" id="note-new" type="button">Tạo ghi chú mới</button>
+            </div>
+          </form>
+        </details>
+      </section>
+    </div>
+    <details class="card extension-card extension-mcp">
+      <summary>Cấu hình MCP của Codex</summary>
+      <button class="button-outline" type="button" id="mcp-load">Đọc danh sách MCP</button>
+      <p id="mcp-status" class="hint" role="status"></p>
+      <ul id="mcp-list" class="extension-list"></ul>
+    </details>
+  </main>
+</body>
+</html>

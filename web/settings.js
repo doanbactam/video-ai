@@ -265,6 +265,7 @@ async function saveSettings(event) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Không thể lưu cài đặt.");
     render(data);
+    window.parent.dispatchEvent(new CustomEvent("studio:settings-saved", { detail: data }));
     showMessage("Đã lưu cài đặt.");
   } catch (error) {
     showMessage(error.message || "Không thể lưu cài đặt.", true);

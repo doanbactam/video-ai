@@ -159,6 +159,7 @@ async function selectThread(id) {
   transcript.replaceChildren();
   alertStatus('');
   byId('agent-empty').hidden = Boolean(id);
+  byId('agent-start').textContent = projectId ? 'Tạo hội thoại' : 'Tạo dự án';
   byId('agent-conversation').hidden = !id;
   const query = new URLSearchParams({ project: projectId });
   if (id) query.set('thread', id);
@@ -176,6 +177,10 @@ async function selectThread(id) {
   if (active) watchRun(active, activePath, current);
 }
 
+byId('agent-start').addEventListener('click', () => {
+  byId(projectId ? 'agent-create-thread' : 'agent-create-project').open = true;
+  byId(projectId ? 'agent-thread-name' : 'agent-project-name').focus();
+});
 projectSelect.addEventListener('change', () => selectProject(projectSelect.value).catch(report));
 threadSelect.addEventListener('change', () => selectThread(threadSelect.value).catch(report));
 

@@ -63,12 +63,7 @@ pub async fn routes(data: PathBuf, shutdown: CancellationToken, run: JobRunner) 
     Ok(Router::new()
         .route(
             "/schedules",
-            get(|| async {
-                asset(
-                    "text/html; charset=utf-8",
-                    include_bytes!("../web/schedules.html"),
-                )
-            }),
+            get(|| async { crate::ui::studio("/schedules") }),
         )
         .route(
             "/schedules.js",

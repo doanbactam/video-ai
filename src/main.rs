@@ -13,7 +13,10 @@ mod schedules;
 mod server;
 mod settings;
 mod subtitle;
+mod ui;
 mod waveform;
+#[cfg(windows)]
+mod windows_studio;
 mod workspace;
 
 use std::{
@@ -170,11 +173,17 @@ enum Command {
         /// Maximum number of simultaneous jobs, including uploads.
         #[arg(long, default_value_t = 2)]
         jobs: usize,
+        #[arg(long, hide = true)]
+        shutdown_on_stdin: bool,
     },
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    #[cfg(windows)]
+    if std::env::args_os().len() == 1 {
+        return windows_studio::launch().await;
+    }
     match Cli::parse().command {
         Command::Mcp { server, input_dir } => mcp::serve(server, input_dir).await,
         Command::Run {
@@ -332,7 +341,22 @@ async fn main() -> Result<()> {
                 .await
             }
         }
-        Command::Serve { bind, data, jobs } => server::serve(bind, data, jobs).await,
+        Command::Serve {
+            bind,
+            data,
+            jobs,
+            shutdown_on_stdin,
+        } => {
+            if shutdown_on_stdin {
+                server::serve_until(bind, data, jobs, |_| {}, async {
+                    // The desktop launcher owns this pipe. EOF also covers a launcher crash.
+                    let _ = tokio::io::copy(&mut tokio::io::stdin(), &mut tokio::io::sink()).await;
+                })
+                .await
+            } else {
+                server::serve(bind, data, jobs).await
+            }
+        }
     }
 }
 

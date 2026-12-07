@@ -280,6 +280,28 @@ impl App {
 }
 
 pub async fn serve(bind: SocketAddr, data: PathBuf, concurrency: usize) -> anyhow::Result<()> {
+    serve_with_ready(bind, data, concurrency, |_| {}).await
+}
+
+pub(crate) async fn serve_with_ready(
+    bind: SocketAddr,
+    data: PathBuf,
+    concurrency: usize,
+    ready: impl FnOnce(SocketAddr),
+) -> anyhow::Result<()> {
+    serve_until(bind, data, concurrency, ready, async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await
+}
+
+pub(crate) async fn serve_until(
+    bind: SocketAddr,
+    data: PathBuf,
+    concurrency: usize,
+    ready: impl FnOnce(SocketAddr),
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> anyhow::Result<()> {
     ensure!(
         (1..=64).contains(&concurrency),
         "jobs must be between 1 and 64"
@@ -324,12 +346,14 @@ pub async fn serve(bind: SocketAddr, data: PathBuf, concurrency: usize) -> anyho
     let agent = crate::agent::routes(app.data.clone())?;
     let extensions = crate::extensions::routes(app.data.clone(), actual_bind)?;
     let router = Router::new()
+        .route("/", get(|| async { crate::ui::studio("/") }))
+        .route("/_studio/{tool}", get(crate::ui::panel))
         .route(
-            "/",
+            "/studio.js",
             get(|| async {
                 asset(
-                    "text/html; charset=utf-8",
-                    include_bytes!("../web/index.html"),
+                    "text/javascript; charset=utf-8",
+                    include_bytes!("../web/studio.js"),
                 )
             }),
         )
@@ -422,9 +446,10 @@ pub async fn serve(bind: SocketAddr, data: PathBuf, concurrency: usize) -> anyho
         .merge(settings::routes(actual_bind));
 
     eprintln!("Listening on http://{actual_bind}");
+    ready(actual_bind);
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
+            stop.await;
             shutdown.cancel();
         })
         .await?;

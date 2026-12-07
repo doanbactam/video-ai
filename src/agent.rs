@@ -173,15 +173,7 @@ pub fn routes(data: PathBuf) -> Result<Router> {
         capacity: Arc::new(Semaphore::new(2)),
     };
     Ok(Router::new()
-        .route(
-            "/agent",
-            get(|| async {
-                asset(
-                    "text/html; charset=utf-8",
-                    include_str!("../web/agent.html"),
-                )
-            }),
-        )
+        .route("/agent", get(|| async { crate::ui::studio("/agent") }))
         .route(
             "/agent.js",
             get(|| async {

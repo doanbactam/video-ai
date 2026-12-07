@@ -166,27 +166,34 @@ const mediaControls = (() => {
     }
   });
 
+  function applySpeechSettings(settings) {
+    const elevenLabs = settings.tts_engine === "elevenlabs";
+    for (const id of ["speech-voice", "dub-voice"]) {
+      const input = find(id);
+      if (elevenLabs) input.removeAttribute("list");
+      else input.setAttribute("list", "speech-voices");
+      input.labels[0].textContent = elevenLabs ? "Voice ID ElevenLabs" : "Tên hoặc ID giọng";
+      input.placeholder = elevenLabs ? "Dùng Voice ID mặc định" : "Giọng mặc định";
+    }
+    const speed = find("speech-speed");
+    speed.min = elevenLabs ? "0.7" : "0.25";
+    speed.max = elevenLabs ? "1.2" : "4";
+    find("speech-instructions").disabled = elevenLabs;
+    find("speech-instructions-row").hidden = elevenLabs;
+    const provider = settings.providers?.find((entry) => entry.id === "ELEVENLABS");
+    const needsKey = elevenLabs && provider?.test_status === "missing_configuration";
+    find("dub-provider-setup").hidden = !needsKey;
+    find("speech-provider-setup").hidden = !needsKey;
+  }
+
+  let settingsSaved = false;
+  window.addEventListener("studio:settings-saved", ({ detail }) => {
+    settingsSaved = true;
+    applySpeechSettings(detail);
+  });
   fetch("/api/settings", { cache: "no-store" })
     .then((response) => response.ok ? response.json() : null)
-    .then((settings) => {
-      if (settings?.tts_engine !== "elevenlabs") return;
-      for (const id of ["speech-voice", "dub-voice"]) {
-        const input = find(id);
-        input.removeAttribute("list");
-        input.labels[0].textContent = "Voice ID ElevenLabs";
-        input.placeholder = "Dùng Voice ID mặc định";
-      }
-      const speed = find("speech-speed");
-      speed.min = "0.7";
-      speed.max = "1.2";
-      find("speech-instructions").disabled = true;
-      find("speech-instructions-row").hidden = true;
-      const provider = settings.providers?.find((entry) => entry.id === "ELEVENLABS");
-      if (provider?.test_status === "missing_configuration") {
-        find("dub-provider-setup").hidden = false;
-        find("speech-provider-setup").hidden = false;
-      }
-    })
+    .then((settings) => { if (settings && !settingsSaved) applySpeechSettings(settings); })
     .catch(() => {});
 
   return { append, sync };

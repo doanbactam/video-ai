@@ -79,12 +79,7 @@ pub fn routes(data: PathBuf, _bind: SocketAddr) -> Result<Router> {
     Ok(Router::new()
         .route(
             "/extensions",
-            get(|| async {
-                asset(
-                    "text/html; charset=utf-8",
-                    include_bytes!("../web/extensions.html"),
-                )
-            }),
+            get(|| async { crate::ui::studio("/extensions") }),
         )
         .route(
             "/extensions.js",

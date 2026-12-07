@@ -3,23 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f6f9">
+  <meta name="theme-color" content="#f3f7f8">
   <title>Codex Agent · OpenCreator</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/agent.css">
   <script defer src="/agent.js"></script>
 </head>
-<body>
-  <header class="site-header">
-    <div class="header-inner agent-header">
-      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>OpenCreator</a>
-      <nav aria-label="Công cụ"><a href="/">Video</a><a href="/workspace">Soạn thảo</a><a href="/agent" aria-current="page">Agent</a></nav>
-    </div>
-  </header>
-  <main class="agent-main">
+<body class="studio-page">
+  <!-- studio-nav -->
+  <main id="studio-main" tabindex="-1" class="agent-main">
     <div class="intro">
-      <h1>Codex Agent</h1>
-      <p>Hỏi đáp và xem xét tư liệu trong dự án. Codex đọc các tệp bạn đính kèm với quyền chỉ đọc. Công cụ trong lượt chạy bị giới hạn mạng.</p>
+      <h1>AI Agent</h1>
+      <p>Đặt câu hỏi và nhận góp ý về tư liệu bạn đính kèm trong dự án.</p>
     </div>
     <p id="agent-notice" class="agent-notice" role="status" aria-live="polite" hidden></p>
     <div class="agent-grid">
@@ -55,7 +50,8 @@
           <h2>Tệp đính kèm</h2>
           <ul id="agent-file-list"></ul>
           <label for="agent-file">Thêm tệp văn bản UTF-8</label>
-          <input type="file" id="agent-file">
+          <input type="file" id="agent-file" aria-describedby="agent-file-access">
+          <p class="hint" id="agent-file-access">Agent có quyền đọc các tệp đã đính kèm.</p>
           <p class="agent-hint">Tối đa 700 KiB mỗi tệp.</p>
         </section>
       </aside>
@@ -63,6 +59,7 @@
         <div id="agent-empty">
           <h2>Mở một hội thoại</h2>
           <p>Tạo dự án và hội thoại để bắt đầu.</p>
+          <button type="button" id="agent-start" class="button-outline">Tạo dự án</button>
         </div>
         <section id="agent-conversation" aria-labelledby="agent-active-title" hidden>
           <div class="agent-chat-head">

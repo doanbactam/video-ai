@@ -1,0 +1,17 @@
+OpenCreator Studio runs the bundled command-line tools as separate processes.
+
+FFmpeg and FFprobe 9.1, Gyan essentials build, GPLv3
+Build and binary: https://github.com/GyanD/codexffmpeg/releases/tag/9.1
+FFmpeg source revision: https://github.com/FFmpeg/FFmpeg/tree/74e4393595
+Build components: https://www.gyan.dev/ffmpeg/builds/#libraries
+See FFmpeg-LICENSE.txt for the license included with the upstream binary.
+
+yt-dlp 2026.12.06, Windows unpacked standalone package
+Binary and source distribution: https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06
+Licensing of the standalone package and its dependencies: https://github.com/yt-dlp/yt-dlp/tree/2026.12.06#license
+
+Deno 2.9.8, MIT
+Source, license and binaries: https://github.com/denoland/deno/releases/tag/v2.9.8
+
+The installer detects Microsoft Edge WebView2 and uses Microsoft's Evergreen
+bootstrapper to install it if needed.
