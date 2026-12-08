@@ -10,14 +10,16 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use tokio::{io::AsyncWriteExt, process::Command, sync::Semaphore};
 
-use crate::provider::{Completion, env_integer, env_string};
+use crate::provider::{Busy, Completion, Effort, env_integer, env_string};
 
 const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 #[derive(Clone)]
 pub(crate) struct ClaudeCode {
     bin: OsString,
     pub(crate) model: String,
+    effort: Option<String>,
     timeout: Duration,
     pub(crate) concurrency: usize,
     permits: Arc<Semaphore>,
@@ -67,15 +69,24 @@ impl ClaudeCode {
                     .all(|byte| byte.is_ascii_alphanumeric() || b"-._[]".contains(&byte)),
             "{prefix}_MODEL is not a Claude model name"
         );
+        let effort = env_string(&format!("{prefix}_EFFORT"))?;
+        ensure!(
+            effort
+                .as_deref()
+                .is_none_or(|level| EFFORTS.contains(&level)),
+            "{prefix}_EFFORT must be one of {}",
+            EFFORTS.join(", ")
+        );
         let timeout = Duration::from_secs(env_integer(
             &format!("{prefix}_TIMEOUT_SECS"),
             default_timeout,
             3600,
         )? as u64);
-        let concurrency = env_integer(&format!("{prefix}_CONCURRENCY"), default_concurrency, 16)?;
+        let concurrency = env_integer(&format!("{prefix}_CONCURRENCY"), default_concurrency, 32)?;
         Ok(Self {
             bin,
             model,
+            effort,
             timeout,
             concurrency,
             permits: Arc::new(Semaphore::new(concurrency)),
@@ -83,7 +94,12 @@ impl ClaudeCode {
     }
 
     /// Runs one completion without tools, user settings or saved sessions.
-    pub(crate) async fn complete(&self, system: &str, prompt: &str) -> Result<Completion> {
+    pub(crate) async fn complete(
+        &self,
+        system: &str,
+        prompt: &str,
+        effort: Effort,
+    ) -> Result<Completion> {
         let _permit = self.permits.acquire().await?;
         let mut command = Command::new(&self.bin);
         command
@@ -96,6 +112,13 @@ impl ClaudeCode {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        let effort = match effort {
+            Effort::Low => Some("low"),
+            Effort::Default => self.effort.as_deref(),
+        };
+        if let Some(effort) = effort {
+            command.args(["--effort", effort]);
+        }
         let mut child = command.spawn().context(
             "cannot start Claude Code; install the claude CLI or set OPENCREATOR_CLAUDE_BIN",
         )?;
@@ -124,6 +147,10 @@ impl ClaudeCode {
             let detail = reply.result.as_deref().unwrap_or_default();
             let detail: String = detail.chars().take(300).collect();
             match reply.api_error_status {
+                Some(status) if status == 429 || status >= 500 => {
+                    return Err(anyhow::Error::new(Busy(None))
+                        .context(format!("Claude Code returned HTTP {status}: {detail}")));
+                }
                 Some(status) => bail!("Claude Code returned HTTP {status}: {detail}"),
                 None => bail!(
                     "Claude Code failed ({}): {detail}",

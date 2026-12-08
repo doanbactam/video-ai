@@ -14,6 +14,7 @@ mod schedules;
 mod server;
 mod settings;
 mod subtitle;
+mod translate;
 mod ui;
 mod waveform;
 #[cfg(windows)]
