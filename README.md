@@ -66,9 +66,9 @@ Trong trình biên tập, dùng **Chọn đoạn để xuất** ở một câu p
 
 ### Dịch và rà soát với AI Agent
 
-Trong **Tác vụ mới**, chọn ngôn ngữ đích và bật **Dịch và rà soát với AI Agent**. Agent lập bảng thuật ngữ từ các đoạn mẫu, dịch từng nhóm câu với ngữ cảnh liền kề và đối chiếu bản nháp với câu gốc trước khi xuất. Ứng dụng kiểm tra số câu, mã câu và giữ mốc thời gian gốc. Bảng thuật ngữ có thể nhập thêm theo dạng `陆灵 = Lục Linh`, mỗi dòng một cặp và tối đa 64 cặp trong 4 KiB. Khi trùng tên gốc, cách viết người dùng nhập được ưu tiên.
+Trong **Tác vụ mới**, chọn ngôn ngữ đích và bật **Dịch và rà soát với AI Agent**. Agent lập bảng tên riêng từ toàn bộ lời thoại, dịch mọi nhóm câu cùng lúc với vài câu gốc liền kề làm ngữ cảnh, rồi đối chiếu bản nháp với câu gốc trên các cửa sổ lệch nửa nhóm và chỉ trả về những câu cần sửa. Ứng dụng giữ mốc thời gian gốc, tự dịch lại câu bị thiếu, câu còn sót chữ nguồn và câu viết sai tên trong bảng. Bảng thuật ngữ có thể nhập thêm theo dạng `陆灵 = Lục Linh`, mỗi dòng một cặp và tối đa 64 cặp trong 4 KiB. Khi trùng tên gốc, cách viết người dùng nhập được ưu tiên.
 
-Chế độ này dùng cấu hình dịch hiện có (`TRANSLATION_*`). Mỗi nhóm cần một lượt dịch và một lượt rà soát, cùng một lượt lập thuật ngữ cho cả tác vụ nếu bảng nhập chưa đủ 64 mục. Chế độ mặc định vẫn dịch một lượt cho mỗi nhóm.
+Chế độ này dùng cấu hình dịch hiện có (`TRANSLATION_*`). Mỗi nhóm cần một lượt dịch và một lượt rà soát, cùng một lượt lập tên riêng cho cả tác vụ nếu bảng nhập chưa đủ 64 mục. Chế độ mặc định dịch một lượt cho mỗi nhóm và vẫn tự sửa câu thiếu hoặc còn sót chữ nguồn. Khi dịch vụ báo bận (HTTP 429 hoặc 5xx), yêu cầu được thử lại tối đa bốn lần. Kết quả `run` ghi `translation_usage` gồm số lượt gọi, số token, số lượt thử lại, số câu đã sửa và số câu được rà soát thay đổi.
 
 ```sh
 opencreator run --captions goc.srt --source zh --target Vietnamese \
@@ -95,7 +95,7 @@ Các API tương thích OpenAI thường cần tiền tố URL `/v1`. Mỗi nhó
 | Nhóm | Giao diện và cấu hình chính |
 | --- | --- |
 | `ASR` | API Audio Transcriptions, mặc định `whisper-1`. Cần trả timestamp theo định dạng `verbose_json` |
-| `TRANSLATION` | Chat Completions, mặc định `gpt-4o-mini`. Dịch theo lô giữ thứ tự và timestamp |
+| `TRANSLATION` | Chat Completions, mặc định `gpt-4o-mini`. Dịch song song theo nhóm câu, giữ thứ tự và timestamp. Chọn Claude Code qua `TRANSLATION_ENGINE=claude-code` |
 | `TTS` | Audio Speech mặc định dùng `gpt-4o-mini-tts` và giọng `marin`. Chọn ElevenLabs qua `TTS_ENGINE=elevenlabs` |
 | `CLIP` | Chat Completions, mặc định `gpt-4o-mini`. Chọn đoạn hoàn chỉnh dựa trên transcript |
 | `WRITING` | Chat Completions streaming, mặc định `gpt-4o-mini`. Dùng cho mẫu bài viết, bài đăng, kịch bản và trợ lý viết |
@@ -109,6 +109,17 @@ export ELEVENLABS_VOICE='voice-id'
 ```
 
 Mô hình mặc định `eleven_flash_v2_5` hỗ trợ tiếng Việt và có thể đổi bằng `ELEVENLABS_MODEL`. `TTS_SPEED` chấp nhận 0,7–1,2 khi dùng ElevenLabs. Mặc định lồng tiếng gửi tối đa hai yêu cầu đồng thời mỗi tác vụ, có thể chỉnh bằng `TTS_CONCURRENCY`. Tính năng **Cách đọc** dùng API tương thích OpenAI.
+
+Dịch phụ đề có thể chạy qua Claude Code đã đăng nhập trên máy, không cần khóa API. Cài [Claude Code](https://code.claude.com/docs/en/setup), chạy `claude` một lần để đăng nhập bằng tài khoản của bạn, rồi mở **Cài đặt → Dịch phụ đề → Cách dịch** và chọn **Claude Code**, hoặc đặt biến môi trường:
+
+```sh
+export TRANSLATION_ENGINE=claude-code
+export TRANSLATION_MODEL=sonnet        # mặc định; nhận cả haiku, opus hoặc mã mô hình đầy đủ
+export TRANSLATION_CONCURRENCY=16      # số tiến trình claude chạy cùng lúc, tối đa 32
+./target/release/opencreator run --captions goc.srt --source zh --target Vietnamese --output output/dich
+```
+
+Mỗi yêu cầu chạy một tiến trình `claude -p` không công cụ, không MCP, không đọc cài đặt hay lưu phiên, dùng khoảng 140 MB bộ nhớ. OpenCreator không đọc, không lưu và không chuyển tiếp thông tin đăng nhập của Claude Code. Nếu môi trường có `ANTHROPIC_API_KEY`, Claude Code dùng khóa đó thay cho gói thuê bao. `TRANSLATION_EFFORT` (`low` đến `max`) đặt mức suy luận cho lượt dịch, `OPENCREATOR_CLAUDE_BIN` chỉ tới tệp chạy khác. Việc dùng gói thuê bao tuân theo điều khoản của Anthropic dành cho tài khoản của bạn.
 
 Nhận dạng cục bộ có thể chạy Whisper.cpp mà không cần khóa AI.
 

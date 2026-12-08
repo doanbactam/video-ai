@@ -100,6 +100,7 @@ enum Kind {
     Model,
     Key,
     AsrEngine,
+    TranslationEngine,
     TtsEngine,
     ModelPath,
     Voice,
@@ -516,6 +517,12 @@ fn description(settings: &Stored, editable: bool) -> Description {
         .as_deref()
         .is_some_and(|path| Path::new(path).is_file());
     let local_asr = settings.direct("ASR_ENGINE").as_deref() == Some("whisper-cli");
+    let claude_bin = env::var_os("OPENCREATOR_CLAUDE_BIN")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "claude".into());
+    let claude = executable(&claude_bin);
+    let claude_translation =
+        settings.direct("TRANSLATION_ENGINE").as_deref() == Some("claude-code");
     let mut providers = Vec::with_capacity(GROUPS.len());
 
     for group in GROUPS {
@@ -553,7 +560,9 @@ fn description(settings: &Stored, editable: bool) -> Description {
             Vec::new()
         };
 
-        let is_local = prefix == "ASR" && local_asr;
+        let local_asr = prefix == "ASR" && local_asr;
+        let claude_translation = prefix == "TRANSLATION" && claude_translation;
+        let is_local = local_asr || claude_translation;
         let name = settings
             .direct(&format!("{prefix}_NAME"))
             .filter(|value| !value.is_empty());
@@ -565,7 +574,12 @@ fn description(settings: &Stored, editable: bool) -> Description {
                     .map(|url| url.origin().ascii_serialization())
             })
             .flatten();
-        let model = if is_local {
+        let model = if claude_translation {
+            settings
+                .direct("TRANSLATION_MODEL")
+                .filter(|model| !model.is_empty())
+                .or_else(|| Some("sonnet".to_owned()))
+        } else if local_asr {
             whisper_model
                 .as_deref()
                 .and_then(|path| Path::new(path).file_name())
@@ -584,7 +598,9 @@ fn description(settings: &Stored, editable: bool) -> Description {
         };
         let test_status = if prefix == "OPENAI" {
             TestStatus::SharedConfiguration
-        } else if is_local && whisper && whisper_model_found && ffmpeg {
+        } else if (local_asr && whisper && whisper_model_found && ffmpeg)
+            || (claude_translation && claude)
+        {
             TestStatus::LocalPrerequisitesReady
         } else if is_local {
             TestStatus::LocalPrerequisitesMissing
@@ -639,6 +655,11 @@ fn description(settings: &Stored, editable: bool) -> Description {
                 available: whisper,
                 capabilities: &["Nhận dạng giọng nói cục bộ"],
             },
+            Tool {
+                id: "claude",
+                available: claude,
+                capabilities: &["Dịch phụ đề bằng gói Claude đã đăng nhập"],
+            },
         ],
     }
 }
@@ -691,6 +712,10 @@ fn group_fields(prefix: &str) -> Vec<FieldSpec> {
                 kind: Kind::ModelPath,
             },
         ]),
+        "TRANSLATION" => fields.push(FieldSpec {
+            name: "TRANSLATION_ENGINE".to_owned(),
+            kind: Kind::TranslationEngine,
+        }),
         "TTS" => fields.extend([
             FieldSpec {
                 name: "TTS_ENGINE".to_owned(),
@@ -738,6 +763,7 @@ fn validate_value(kind: Kind, raw: &str) -> Option<&str> {
                 && !value.bytes().any(|byte| byte.is_ascii_whitespace())
         }
         Kind::AsrEngine => matches!(value, "openai" | "whisper-cli"),
+        Kind::TranslationEngine => matches!(value, "openai" | "claude-code"),
         Kind::TtsEngine => matches!(value, "openai" | "elevenlabs"),
         Kind::ModelPath => !value.is_empty() && value.len() <= 4096,
         Kind::Name | Kind::Model | Kind::Voice => !value.is_empty() && value.len() <= 256,
