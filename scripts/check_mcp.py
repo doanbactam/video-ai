@@ -66,23 +66,29 @@ class ModelHandler(BaseHTTPRequestHandler):
             self.respond(audio.getvalue(), "audio/wav")
             return
         assert self.path == "/v1/chat/completions"
-        prompt = json.loads(request["messages"][-1]["content"])
-        assert prompt["target_language"] == TARGET
-        if "subtitle_excerpts" in prompt:
-            assert prompt["user_glossary"] == [{"source": "陆灵", "target": "Lục Linh"}]
-            payload = {"terms": [{"source": "陆灵", "target": "Wrong proposed name"}]}
-        elif "before" in prompt:
-            assert prompt["glossary"] == [{"source": "陆灵", "target": "Lục Linh"}]
-            assert prompt["before"] or prompt["after"]
-            translated = "Lục Linh." if "draft" in prompt else "Bản nháp."
-            payload = {"translations": [
-                {"id": cue["id"], "text": translated} for cue in reversed(prompt["cues"])
-            ]}
+        system, prompt = (message["content"] for message in request["messages"][-2:])
+        assert f"Target language: {TARGET}" in prompt
+
+        def numbers(label):
+            section = prompt.split(f"\n\n{label}\n", 1)[1].split("\n\n", 1)[0]
+            return [line.split("\t", 1)[0] for line in section.splitlines() if re.match(r"\d+\t", line)]
+
+        if "\n\nTranscript:\n" in prompt:
+            assert "\n\nUser glossary:\n陆灵 = Lục Linh\n" in prompt
+            reply = "陆灵 = Wrong proposed name"
+        elif system.startswith("You are the reviewing editor"):
+            assert "\n\nGlossary:\n陆灵 = Lục Linh\n" in prompt and "\n= Lục Linh." in prompt
+            reply = "OK"
+        elif "\n\nCues to repair:\n" in prompt:
+            assert "rejected: Bản nháp." in prompt and "reason: " in prompt
+            reply = "\n".join(f"{number}\tLục Linh." for number in numbers("Cues to repair:"))
+        elif "\n\nGlossary:\n" in prompt:
+            assert "\n\nGlossary:\n陆灵 = Lục Linh\n" in prompt
+            assert "Context before (not to translate):" in prompt or "Context after (not to translate):" in prompt
+            reply = "\n".join(f"{number}\tBản nháp." for number in reversed(numbers("Cues to translate:")))
         else:
-            payload = {"translations": [
-                {"id": cue["id"], "text": "Bản dịch thử."} for cue in prompt["cues"]
-            ]}
-        response = json.dumps({"choices": [{"message": {"content": json.dumps(payload)}, "finish_reason": "stop"}]}).encode()
+            reply = "\n".join(f"{number}\tBản dịch thử." for number in numbers("Cues to translate:"))
+        response = json.dumps({"choices": [{"message": {"content": reply}, "finish_reason": "stop"}]}).encode()
         self.respond(response, "application/json")
 
     def respond(self, response, content_type):
