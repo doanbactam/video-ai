@@ -155,9 +155,9 @@ python3 scripts/benchmark.py \
 
 Kết quả hiện tại gồm phép đo đầu ra khớp hoàn toàn ở kết xuất ngang, kết xuất dọc một lượt với đặc tính stream tương đương, và các kịch bản phụ đề sử dụng dịch vụ mô phỏng. Mục tiêu 20× đầu-cuối trên video mẫu vẫn đang chờ xác minh vì proxy Cloud trả HTTP 403 khi tải. Bảng đối chiếu ghi cụ thể những phần đã triển khai, phần mới đạt một phần và các kiểm thử còn thiếu. [Ma trận chức năng và kết quả benchmark](docs/PARITY.md)
 
-## Dùng OpenCreator trong Codex qua MCP
+## Dùng OpenCreator qua MCP với Claude Code và Codex
 
-OpenCreator có máy chủ MCP qua stdio. Khởi động dịch vụ Rust trên cùng máy rồi đăng ký tiến trình MCP bằng đường dẫn tuyệt đối đến binary.
+OpenCreator có máy chủ MCP qua stdio, viết bằng SDK chính thức `rmcp`. Máy chủ phục vụ đặc tả MCP `2026-07-28` (không bắt tay, có `server/discover`) và các client bắt tay bằng `initialize` ở phiên bản `2025-11-25`, `2025-06-18` và `2024-11-05`. Khởi động dịch vụ Rust trên cùng máy rồi đăng ký tiến trình MCP bằng đường dẫn tuyệt đối đến binary.
 
 ```sh
 cargo build --release --locked
@@ -165,22 +165,51 @@ cargo build --release --locked
 ```
 
 ```sh
+# Claude Code
+claude mcp add opencreator -- /path/to/opencreator mcp --server 127.0.0.1:3000 --input-dir /path/to/media
+
+# Codex
 codex mcp add opencreator -- /path/to/opencreator mcp --server 127.0.0.1:3000 --input-dir /path/to/media
 ```
 
-Trong phiên Codex có kết nối MCP, có thể yêu cầu: “Dịch `video.mp4` từ Trung sang Việt. Đọc lại phụ đề, sửa tên riêng, lưu phiên bản rồi xuất MKV với phụ đề bật tắt.” Dịch vụ OpenCreator vẫn cần cấu hình nhận dạng và dịch tương ứng. `--input-dir` cho phép tệp cục bộ trong một thư mục được chỉ định. Bỏ tùy chọn này để dùng URL nguồn và các tác vụ đã có.
+Trong phiên Claude Code hoặc Codex có kết nối MCP, có thể yêu cầu: “Dịch `video.mp4` từ Trung sang Việt. Đọc lại phụ đề, sửa tên riêng, lưu phiên bản rồi xuất MKV với phụ đề bật tắt.” Dịch vụ OpenCreator vẫn cần cấu hình nhận dạng và dịch tương ứng. `--input-dir` cho phép tệp cục bộ trong một thư mục được chỉ định. Bỏ tùy chọn này để dùng URL nguồn và các tác vụ đã có.
+
+Yêu cầu trên gói trong ba lượt gọi công cụ:
+
+1. `start_job` với `wait_s` chờ tác vụ xong và trả trạng thái kèm số câu đáng ngờ.
+2. `get_cues` với `only: "flagged"` chỉ trả những câu cần xem lại.
+3. `save_revision` với `edits`, `export` và `wait_s` lưu bản sửa rồi xuất video.
+
+Khi trạng thái có `terminal: false`, gọi `get_job` với `wait_s` để chờ tiếp. Các công cụ trả trạng thái dùng cùng một cấu trúc: `id`, `stage`, `terminal`, `error`, `parent_id`, `artifacts` (tên tệp và `download_url`) và `cues` (`total`, `flagged`).
 
 | Công cụ | Chức năng |
 | --- | --- |
 | `inspect_video` | Phân tích một liên kết hoặc nội dung chia sẻ và liệt kê định dạng tải khả dụng. |
-| `start_job` | Xếp tác vụ tải, nhận dạng hoặc dịch. Để tải một định dạng cụ thể, dùng `download_only` và `download_option` lấy từ `inspect_video`. |
-| `get_job` | Xem tiến độ, lỗi và liên kết tải kết quả. |
-| `get_cues` | Đọc từng trang phụ đề gốc và dịch cùng mốc thời gian. |
-| `save_revision` | Sửa văn bản theo chỉ số cue và tạo phiên bản mới, giữ mốc thời gian. |
-| `export_video` | Xuất MKV có track phụ đề hoặc MP4 có phụ đề in sẵn. Truyền `segment` với `start_ms` và `end_ms` để xuất đoạn MP4. Dùng `cut_bottom_percent` (1–30) để bỏ dải phụ đề in cứng ở đáy. Dùng `dub` để chỉ lồng tiếng hoặc `keep_background` để lồng tiếng và giữ âm thanh nền. |
+| `start_job` | Tải, nhận dạng, dịch, lồng tiếng hoặc kết xuất, rồi chờ tối đa `wait_s` giây (0–300, mặc định 45). Nhận thêm `translation_agent`, `glossary`, `native_captions`, `embed`, `render`, `title`, `dub`, `keep_background`, `voice` và `clips`. Để tải một định dạng cụ thể, dùng `download_only` và `download_option` lấy từ `inspect_video`. |
+| `get_job` | Xem giai đoạn, lỗi và liên kết tải kết quả. Chờ tối đa `wait_s` giây (mặc định 30) và gửi `notifications/progress` mỗi khi giai đoạn đổi nếu client kèm `progressToken`. Hủy yêu cầu chỉ dừng việc chờ. |
+| `get_cues` | Đọc phụ đề gốc và bản dịch dạng văn bản gọn, mỗi câu một hàng. Lọc bằng `only`, `query`, phân trang bằng `offset` và `limit` (1–500, mặc định 200). Truyền `glossary` để đánh dấu câu thiếu cách dịch quy định. |
+| `save_revision` | Sửa văn bản theo chỉ số câu và tạo phiên bản mới, giữ mốc thời gian. Truyền `export` để xuất ngay phiên bản vừa lưu. |
+| `export_video` | Xuất MKV có track phụ đề hoặc MP4 có phụ đề in sẵn, rồi chờ tối đa `wait_s` giây. Truyền `segment` với `start_ms` và `end_ms` để xuất đoạn MP4. Dùng `cut_bottom_percent` (1–30) để bỏ dải phụ đề in cứng ở đáy. Dùng `dub` để chỉ lồng tiếng hoặc `keep_background` để lồng tiếng và giữ âm thanh nền. |
+| `cancel_job` | Dừng một tác vụ đang chờ hoặc đang chạy. Tác vụ đã xong được giữ nguyên. |
+| `list_jobs` | Liệt kê các tác vụ và phiên bản vừa hoàn tất, mới nhất trước (tối đa 50). |
 
-Kết nối này dành cho client MCP chạy được tiến trình cục bộ, ví dụ Codex CLI. ChatGPT Web cần một lớp MCP từ xa có xác thực và cấu hình kết nối riêng. Kiểm thử tích hợp dùng Python MCP SDK, FFmpeg thật và dịch vụ dịch mô phỏng cục bộ.
+`get_cues` mở đầu bằng dòng `cues <đầu>-<cuối>/<tổng> next_offset=<n|none> flagged=<k>`. Mỗi hàng sau đó gồm chỉ số, `start_ms`, `duration_ms`, câu gốc, bản dịch và các cờ, cách nhau bằng tab. Dấu xuống dòng trong câu hiện thành ` ⏎ `, và `save_revision` nhận lại đúng ký hiệu này.
+
+| Cờ | Ý nghĩa |
+| --- | --- |
+| `empty` | Bản dịch rỗng. |
+| `same` | Bản dịch trùng nguyên văn câu gốc. |
+| `script` | Bản dịch còn chữ thuộc hệ chữ của câu gốc, ví dụ chữ Hán trong câu tiếng Việt. |
+| `fast` | Hơn 20 ký tự mỗi giây, không tính khoảng trắng. |
+| `long` | Dài hơn 2 dòng × 42 cột. |
+| `dup` | Lặp lại bản dịch của câu ngay trước dù câu gốc khác. |
+| `term` | Câu gốc chứa thuật ngữ trong `glossary` nhưng bản dịch thiếu cách dịch quy định. |
+
+Lỗi do tham số hoặc do dịch vụ trả về nằm trong kết quả công cụ với `isError: true` để mô hình tự sửa. Tên công cụ lạ là lỗi giao thức `-32602`. Nhật ký chẩn đoán ghi ra stderr.
+
+Kết nối này dành cho client MCP chạy được tiến trình cục bộ, ví dụ Claude Code và Codex CLI. ChatGPT Web và claude.ai cần một lớp MCP từ xa có xác thực và cấu hình kết nối riêng. Kiểm thử tích hợp dùng Python MCP SDK, JSON-RPC thô, FFmpeg thật và bản dịch thật qua Claude Code CLI (`TRANSLATION_ENGINE=claude-code`). Thêm `--mock-model` để kiểm tra phần giao thức khi máy chưa có Claude Code.
 
 ```sh
 python3 scripts/check_mcp.py
+python3 scripts/check_mcp.py --mock-model
 ```
