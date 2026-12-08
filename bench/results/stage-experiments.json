@@ -1,0 +1,93 @@
+[
+ {
+  "stage": "extract",
+  "label": "extract-wav",
+  "media_s": 496.4,
+  "wall_s": 1.21,
+  "cpu_s": 1.03,
+  "load1_before": 2.34,
+  "commands": [
+   "ffmpeg -nostdin -hide_banner -loglevel error -y -i /tmp/claude-0/s/285623183620/scratchpad/bench-data/video/voa-aukus-2021.mp4 -map 0:a:0 -af aresample=async=1:first_pts=0 -ac 1 -ar 16000 -c:a pcm_s16le -f wav /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa.wav"
+  ]
+ },
+ {
+  "stage": "asr",
+  "label": "base-default",
+  "model": "ggml-base.bin",
+  "audio_s": 496.4,
+  "wall_s": 230.68,
+  "cpu_s": 535.08,
+  "load1_before": 2.34,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-base.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/base-default --no-prints"
+  ],
+  "cues": 198,
+  "chars": 2201,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/base-default.srt",
+  "speed_x_realtime": 2.15
+ },
+ {
+  "stage": "asr",
+  "label": "x120-base-default",
+  "model": "ggml-base.bin",
+  "audio_s": 120.0,
+  "wall_s": 16.08,
+  "cpu_s": 58.52,
+  "load1_before": 4.23,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-base.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa-120s.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-base-default --no-prints"
+  ],
+  "cues": 34,
+  "chars": 551,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-base-default.srt",
+  "speed_x_realtime": 7.46
+ },
+ {
+  "stage": "asr",
+  "label": "x120-small-default",
+  "model": "ggml-small.bin",
+  "audio_s": 120.0,
+  "wall_s": 43.07,
+  "cpu_s": 160.68,
+  "load1_before": 4.47,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-small.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa-120s.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-default --no-prints"
+  ],
+  "cues": 38,
+  "chars": 545,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-default.srt",
+  "speed_x_realtime": 2.79
+ },
+ {
+  "stage": "asr",
+  "label": "x120-large-v3-turbo-q5_0-default",
+  "model": "ggml-large-v3-turbo-q5_0.bin",
+  "audio_s": 120.0,
+  "wall_s": 175.01,
+  "cpu_s": 645.26,
+  "load1_before": 4.42,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-large-v3-turbo-q5_0.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa-120s.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-large-v3-turbo-q5_0-default --no-prints"
+  ],
+  "cues": 26,
+  "chars": 563,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-large-v3-turbo-q5_0-default.srt",
+  "speed_x_realtime": 0.69
+ },
+ {
+  "stage": "asr",
+  "label": "x120-large-v3-turbo-default",
+  "model": "ggml-large-v3-turbo.bin",
+  "audio_s": 120.0,
+  "wall_s": 157.17,
+  "cpu_s": 416.19,
+  "load1_before": 5.93,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-large-v3-turbo.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa-120s.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-large-v3-turbo-default --no-prints"
+  ],
+  "cues": 46,
+  "chars": 541,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-large-v3-turbo-default.srt",
+  "speed_x_realtime": 0.76
+ }
+]

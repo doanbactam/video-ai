@@ -1,0 +1,79 @@
+{
+  "commit": "6b5bc4b",
+  "binary": "/tmp/claude-0/s/285623183620/scratchpad/bin/opencreator-baseline",
+  "captions": "/home/user/video-ai/bench/data/zh-vi/14-blades-2010/source.srt",
+  "cues": 349,
+  "mode": "plain",
+  "backend": "mock_llm.py",
+  "runs_ok": 1,
+  "runs_failed": 0,
+  "median_wall_s": 33.881,
+  "median_translating_ms": 33871,
+  "runs": [
+    {
+      "run": 1,
+      "mock": {
+        "listening": "http://127.0.0.1:35129/v1",
+        "reference_lines": 331,
+        "tokenizer": "tiktoken o200k_base"
+      },
+      "wall_s": 33.881,
+      "exit_code": 0,
+      "timings_ms": {
+        "translating": 33871,
+        "subtitles": 3,
+        "total": 33876
+      },
+      "translated_srt": "/tmp/claude-0/s/285623183620/scratchpad/speed-keep/translated-run1.srt",
+      "mock_config": {
+        "host": "127.0.0.1",
+        "port": 0,
+        "model": "gpt-4o-mini",
+        "ttft_ms": 1590.0,
+        "ttft_per_1k_input_ms": 0.0,
+        "tokens_per_sec": 65.0,
+        "jitter": 0.25,
+        "rpm": 5000,
+        "tpm": 2000000,
+        "burst_seconds": 60.0,
+        "error_rate": 0.0,
+        "malformed_rate": 0.0,
+        "fence_rate": 0.0,
+        "context_window": 128000,
+        "max_output_tokens": 16384,
+        "stream_chunk_tokens": 4,
+        "plan_terms": 24,
+        "time_scale": 1.0,
+        "seed": 0,
+        "log": "/tmp/run-speed-wot5085t/requests.jsonl"
+      },
+      "traffic": {
+        "requests": 15,
+        "status": {
+          "200": 15
+        },
+        "kinds": {
+          "plain": {
+            "requests": 15,
+            "output_tokens": 7447,
+            "busy_s": 130.03
+          }
+        },
+        "input_tokens": 7184,
+        "output_tokens": 7447,
+        "peak_concurrency": 4,
+        "mean_concurrency": 3.84,
+        "first_to_last_request_s": 33.83,
+        "seconds_at_concurrency": {
+          "1": 0.91,
+          "2": 0.17,
+          "3": 2.21,
+          "4": 30.53
+        },
+        "mean_request_s": 8.67,
+        "cues_from_reference": 349,
+        "cues_pseudo_translated": 0
+      }
+    }
+  ]
+}
