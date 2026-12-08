@@ -271,6 +271,8 @@ pub struct Timings {
 pub struct Outcome {
     pub artifacts: Vec<Artifact>,
     pub timings_ms: Timings,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub translation_usage: Option<crate::provider::TranslationUsage>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -564,6 +566,10 @@ pub async fn run(
     timings.total = elapsed(started);
     Ok(Outcome {
         artifacts,
+        translation_usage: timings
+            .translating
+            .and(provider)
+            .map(Provider::translation_usage),
         timings_ms: timings,
     })
 }

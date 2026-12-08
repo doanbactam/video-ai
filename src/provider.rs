@@ -1,4 +1,12 @@
-use std::{env, path::Path, sync::Arc, time::Duration};
+use std::{
+    env,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use anyhow::{Context, Result, ensure};
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -10,7 +18,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{fs::File, sync::Semaphore};
 use tokio_util::io::ReaderStream;
 
-use crate::{local_asr::LocalAsr, media, settings, subtitle::Cue};
+use crate::{claude::ClaudeCode, local_asr::LocalAsr, media, settings, subtitle::Cue};
 
 const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 const ASR_UPLOAD_LIMIT: u64 = 24_000_000;
@@ -87,7 +95,45 @@ fn context_text(cues: &[Cue]) -> Vec<String> {
 pub struct Provider {
     client: Client,
     speech: SpeechBackend,
-    translation: Endpoint,
+    translation: TextBackend,
+    usage: Arc<Counters>,
+}
+
+#[derive(Clone)]
+enum TextBackend {
+    OpenAi(Endpoint),
+    ClaudeCode(ClaudeCode),
+}
+
+impl TextBackend {
+    fn concurrency(&self) -> usize {
+        match self {
+            Self::OpenAi(endpoint) => endpoint.concurrency,
+            Self::ClaudeCode(claude) => claude.concurrency,
+        }
+    }
+}
+
+/// One model reply with the token counts reported by the service.
+pub(crate) struct Completion {
+    pub(crate) text: String,
+    pub(crate) input_tokens: u64,
+    pub(crate) output_tokens: u64,
+}
+
+#[derive(Default)]
+struct Counters {
+    calls: AtomicU64,
+    input_tokens: AtomicU64,
+    output_tokens: AtomicU64,
+}
+
+/// Model calls and tokens spent on translation by one provider instance.
+#[derive(Debug, Clone, Serialize)]
+pub struct TranslationUsage {
+    pub calls: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
 }
 
 #[derive(Clone)]
@@ -119,17 +165,33 @@ impl Provider {
             Some("whisper-cli") => SpeechBackend::WhisperCli(LocalAsr::from_env()),
             Some(_) => anyhow::bail!("ASR_ENGINE must be openai or whisper-cli"),
         };
-        Ok(Self {
-            client: http_client()?,
-            speech,
-            translation: Endpoint::from_env(
+        let translation = match env_string("TRANSLATION_ENGINE")?.as_deref() {
+            None | Some("openai") => TextBackend::OpenAi(Endpoint::from_env(
                 "TRANSLATION",
                 ["chat", "completions"],
                 "gpt-4o-mini",
                 90,
                 4,
-            )?,
+            )?),
+            Some("claude-code") => {
+                TextBackend::ClaudeCode(ClaudeCode::from_env("TRANSLATION", "haiku", 300, 4)?)
+            }
+            Some(_) => anyhow::bail!("TRANSLATION_ENGINE must be openai or claude-code"),
+        };
+        Ok(Self {
+            client: http_client()?,
+            speech,
+            translation,
+            usage: Arc::default(),
         })
+    }
+
+    pub fn translation_usage(&self) -> TranslationUsage {
+        TranslationUsage {
+            calls: self.usage.calls.load(Ordering::Relaxed),
+            input_tokens: self.usage.input_tokens.load(Ordering::Relaxed),
+            output_tokens: self.usage.output_tokens.load(Ordering::Relaxed),
+        }
     }
 
     pub fn audio_filename(&self) -> &'static str {
@@ -248,8 +310,10 @@ impl Provider {
             !target.is_empty() && target.chars().count() <= 80,
             "invalid target language"
         );
-        if !cues.is_empty() {
-            self.translation.ensure_auth("TRANSLATION_API_KEY")?;
+        if !cues.is_empty()
+            && let TextBackend::OpenAi(endpoint) = &self.translation
+        {
+            endpoint.ensure_auth("TRANSLATION_API_KEY")?;
         }
 
         let mut batches = Vec::new();
@@ -286,7 +350,7 @@ impl Provider {
                     translation.with_context(|| format!("subtitle batch {} failed", index + 1))?;
                 Ok::<_, anyhow::Error>((index, cues))
             })
-            .buffer_unordered(self.translation.concurrency)
+            .buffer_unordered(self.translation.concurrency())
             .try_collect()
             .await?;
         results.sort_by_key(|(index, _)| *index);
@@ -401,8 +465,28 @@ impl Provider {
     }
 
     async fn chat(&self, instructions: &str, prompt: &str) -> Result<String> {
-        let request = self.translation.request(&self.client).json(&ChatRequest {
-            model: &self.translation.model,
+        let completion = match &self.translation {
+            TextBackend::OpenAi(endpoint) => self.chat_openai(endpoint, instructions, prompt).await,
+            TextBackend::ClaudeCode(claude) => claude.complete(instructions, prompt).await,
+        }?;
+        self.usage.calls.fetch_add(1, Ordering::Relaxed);
+        self.usage
+            .input_tokens
+            .fetch_add(completion.input_tokens, Ordering::Relaxed);
+        self.usage
+            .output_tokens
+            .fetch_add(completion.output_tokens, Ordering::Relaxed);
+        Ok(completion.text)
+    }
+
+    async fn chat_openai(
+        &self,
+        endpoint: &Endpoint,
+        instructions: &str,
+        prompt: &str,
+    ) -> Result<Completion> {
+        let request = endpoint.request(&self.client).json(&ChatRequest {
+            model: &endpoint.model,
             messages: [
                 Message {
                     role: "system",
@@ -414,8 +498,9 @@ impl Provider {
                 },
             ],
         });
-        let _permit = self.translation.permits.acquire().await?;
+        let _permit = endpoint.permits.acquire().await?;
         let reply: ChatResponse = send_json(request, "translation provider").await?;
+        let usage = reply.usage.unwrap_or_default();
         let choice = reply
             .choices
             .into_iter()
@@ -425,10 +510,14 @@ impl Provider {
             choice.finish_reason.as_deref() != Some("length"),
             "translation response exceeded the provider output limit"
         );
-        choice
-            .message
-            .content
-            .context("translation response has no text")
+        Ok(Completion {
+            text: choice
+                .message
+                .content
+                .context("translation response has no text")?,
+            input_tokens: usage.prompt_tokens,
+            output_tokens: usage.completion_tokens,
+        })
     }
 }
 
@@ -689,6 +778,15 @@ struct ChatRequest<'a> {
 #[derive(Deserialize)]
 struct ChatResponse {
     choices: Vec<ChatChoice>,
+    usage: Option<ChatUsage>,
+}
+
+#[derive(Default, Deserialize)]
+struct ChatUsage {
+    #[serde(default)]
+    prompt_tokens: u64,
+    #[serde(default)]
+    completion_tokens: u64,
 }
 
 #[derive(Deserialize)]

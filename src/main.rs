@@ -1,5 +1,6 @@
 mod agent;
 mod background_cache;
+mod claude;
 mod clips;
 mod dubbing;
 mod extensions;
