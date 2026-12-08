@@ -47,6 +47,16 @@ pub struct GlossaryTerm {
     target: String,
 }
 
+impl GlossaryTerm {
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+}
+
 pub fn parse_glossary(input: &str) -> Result<Vec<GlossaryTerm>> {
     ensure!(
         input.len() <= 4096,

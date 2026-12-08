@@ -10,6 +10,7 @@ mod media;
 mod pipeline;
 mod provider;
 mod render;
+mod review;
 mod schedules;
 mod server;
 mod settings;
