@@ -112,5 +112,24 @@
   "chars": 555,
   "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-vad.srt",
   "speed_x_realtime": 1.77
+ },
+ {
+  "stage": "asr",
+  "label": "x120-small-p2t2",
+  "model": "ggml-small.bin",
+  "audio_s": 120.0,
+  "wall_s": 62.43,
+  "cpu_s": 181.35,
+  "load1_before": 5.06,
+  "load1_after": 5.19,
+  "other_cpu_s": 62.2,
+  "other_cpu_share": 0.249,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-small.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa-120s.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-p2t2 --no-prints --threads 2 --processors 2"
+  ],
+  "cues": 40,
+  "chars": 552,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-p2t2.srt",
+  "speed_x_realtime": 1.92
  }
 ]
