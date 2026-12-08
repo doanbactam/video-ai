@@ -17,5 +17,24 @@
   "chars": 545,
   "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-t4-again.srt",
   "speed_x_realtime": 0.24
+ },
+ {
+  "stage": "asr",
+  "label": "x120-small-t2",
+  "model": "ggml-small.bin",
+  "audio_s": 120.0,
+  "wall_s": 76.3,
+  "cpu_s": 146.23,
+  "load1_before": 6.83,
+  "load1_after": 3.95,
+  "other_cpu_s": 39.6,
+  "other_cpu_share": 0.13,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-small.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa-120s.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-t2 --no-prints --threads 2"
+  ],
+  "cues": 38,
+  "chars": 545,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-t2.srt",
+  "speed_x_realtime": 1.57
  }
 ]
