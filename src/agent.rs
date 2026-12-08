@@ -586,8 +586,8 @@ async fn start(
 ) -> Api<(StatusCode, Json<Run>)> {
     let (path, _) = agent.thread(&project, &thread).await?;
     let prompt = text_field(&input.text, 48 * 1024, "Nhập tin nhắn không quá 48 KiB.")?;
-    if input.skills.len() > 12 {
-        return Err(AgentError::input("Chọn tối đa 12 kỹ năng mỗi tác vụ."));
+    if input.skills.len() > crate::extensions::MAX_AGENT_SKILLS {
+        return Err(AgentError::input("Chọn tối đa 4 kỹ năng mỗi tác vụ."));
     }
     let extra = if input.use_memory || !input.skills.is_empty() {
         crate::extensions::agent_context(
@@ -1018,6 +1018,7 @@ struct Conversation<'a> {
     thread: String,
     turn: String,
     terminal: Option<Status>,
+    failure: Option<String>,
     message_start: Option<(String, usize)>,
     pending_notices: VecDeque<(String, Value)>,
 }
@@ -1063,6 +1064,10 @@ impl Conversation<'_> {
                     Some("failed") => Some(Status::Failed),
                     _ => None,
                 };
+                self.failure = params["turn"]["error"]["message"]
+                    .as_str()
+                    .map(|message| message.trim().chars().take(300).collect::<String>())
+                    .filter(|message| !message.is_empty());
             }
             "item/agentMessage/delta" => {
                 let id = params["itemId"].as_str().unwrap_or_default();
@@ -1171,6 +1176,7 @@ async fn protocol(
         thread: String::new(),
         turn: String::new(),
         terminal: None,
+        failure: None,
         message_start: None,
         pending_notices: VecDeque::new(),
     };
@@ -1288,10 +1294,14 @@ async fn protocol(
         rpc.notice(frame, &mut session).await?;
     }
     let outcome = session.terminal.unwrap_or(Status::Failed);
-    ensure!(
-        outcome != Status::Failed,
-        "Lượt Codex thất bại. Kiểm tra cấu hình và quyền sử dụng mô hình rồi thử lại."
-    );
+    if outcome == Status::Failed {
+        match session.failure {
+            Some(reason) => anyhow::bail!("Lượt Codex thất bại: {reason}"),
+            None => anyhow::bail!(
+                "Lượt Codex thất bại. Kiểm tra cấu hình và quyền sử dụng mô hình rồi thử lại."
+            ),
+        }
+    }
     Ok(outcome)
 }
 
