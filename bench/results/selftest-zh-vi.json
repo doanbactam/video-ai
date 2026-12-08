@@ -1,0 +1,46 @@
+{
+  "dataset": "/home/user/video-ai/bench/data/zh-vi/the-grandmaster-2013",
+  "damage_plan": {
+    "untranslated": 49,
+    "blank": 20,
+    "dropped": 10,
+    "verbose": 49
+  },
+  "reference_as_hypothesis": {
+    "chrf_pp": 100.0,
+    "bleu": 100.0,
+    "empty_or_missing_rate": 0.0,
+    "untranslated_rate": 0.0,
+    "number_mismatch_rate": 0.0769,
+    "glossary_compliance": 0.9662,
+    "inconsistent_repeats_rate": 0.25,
+    "over_cps_limit_rate": 0.1407,
+    "cue_count_matches_source": true
+  },
+  "damaged_hypothesis": {
+    "chrf_pp": 87.87,
+    "bleu": 85.29,
+    "empty_or_missing_rate": 0.0304,
+    "untranslated_rate": 0.0511,
+    "number_mismatch_rate": 0.9143,
+    "glossary_compliance": 0.4366,
+    "inconsistent_repeats_rate": 0.55,
+    "over_cps_limit_rate": 0.1628,
+    "cue_count_matches_source": false
+  },
+  "expectations": {
+    "reference scores chrF++ 100": true,
+    "reference scores BLEU 100": true,
+    "reference checks equal the reference floor": true,
+    "reference has no empty or missing cue": true,
+    "damaged chrF++ drops": true,
+    "damaged BLEU drops": true,
+    "blank + dropped cues counted exactly": true,
+    "untranslated cues detected": true,
+    "number loss detected": true,
+    "reading speed regression detected": true,
+    "cue count mismatch detected": true,
+    "glossary violations detected": true
+  },
+  "passed": true
+}

@@ -1,0 +1,135 @@
+[
+ {
+  "stage": "asr",
+  "label": "x120-small-t4-again",
+  "model": "ggml-small.bin",
+  "audio_s": 120.0,
+  "wall_s": 496.28,
+  "cpu_s": 812.9,
+  "load1_before": 8.94,
+  "load1_after": 6.83,
+  "other_cpu_s": 1158.8,
+  "other_cpu_share": 0.584,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-small.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa-120s.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-t4-again --no-prints"
+  ],
+  "cues": 38,
+  "chars": 545,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-t4-again.srt",
+  "speed_x_realtime": 0.24
+ },
+ {
+  "stage": "asr",
+  "label": "x120-small-t2",
+  "model": "ggml-small.bin",
+  "audio_s": 120.0,
+  "wall_s": 76.3,
+  "cpu_s": 146.23,
+  "load1_before": 6.83,
+  "load1_after": 3.95,
+  "other_cpu_s": 39.6,
+  "other_cpu_share": 0.13,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-small.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa-120s.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-t2 --no-prints --threads 2"
+  ],
+  "cues": 38,
+  "chars": 545,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-t2.srt",
+  "speed_x_realtime": 1.57
+ },
+ {
+  "stage": "asr",
+  "label": "x120-small-t1",
+  "model": "ggml-small.bin",
+  "audio_s": 120.0,
+  "wall_s": 132.38,
+  "cpu_s": 128.67,
+  "load1_before": 3.95,
+  "load1_after": 3.34,
+  "other_cpu_s": 123.3,
+  "other_cpu_share": 0.233,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-small.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa-120s.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-t1 --no-prints --threads 1"
+  ],
+  "cues": 38,
+  "chars": 545,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-t1.srt",
+  "speed_x_realtime": 0.91
+ },
+ {
+  "stage": "asr",
+  "label": "x120-small-t8",
+  "model": "ggml-small.bin",
+  "audio_s": 120.0,
+  "wall_s": 102.47,
+  "cpu_s": 161.93,
+  "load1_before": 3.34,
+  "load1_after": 7.7,
+  "other_cpu_s": 212.6,
+  "other_cpu_share": 0.519,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-small.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa-120s.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-t8 --no-prints --threads 8"
+  ],
+  "cues": 38,
+  "chars": 545,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-t8.srt",
+  "speed_x_realtime": 1.17
+ },
+ {
+  "stage": "asr",
+  "label": "x120-small-beam1",
+  "model": "ggml-small.bin",
+  "audio_s": 120.0,
+  "wall_s": 25.7,
+  "cpu_s": 95.24,
+  "load1_before": 7.7,
+  "load1_after": 6.44,
+  "other_cpu_s": 3.4,
+  "other_cpu_share": 0.033,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-small.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa-120s.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-beam1 --no-prints --beam-size 1 --best-of 1"
+  ],
+  "cues": 26,
+  "chars": 567,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-beam1.srt",
+  "speed_x_realtime": 4.67
+ },
+ {
+  "stage": "asr",
+  "label": "x120-small-vad",
+  "model": "ggml-small.bin",
+  "audio_s": 120.0,
+  "wall_s": 67.97,
+  "cpu_s": 231.99,
+  "load1_before": 6.44,
+  "load1_after": 5.06,
+  "other_cpu_s": 29.2,
+  "other_cpu_share": 0.107,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-small.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa-120s.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-vad --no-prints --vad --vad-model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-silero-v5.1.2.bin"
+  ],
+  "cues": 35,
+  "chars": 555,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-vad.srt",
+  "speed_x_realtime": 1.77
+ },
+ {
+  "stage": "asr",
+  "label": "x120-small-p2t2",
+  "model": "ggml-small.bin",
+  "audio_s": 120.0,
+  "wall_s": 62.43,
+  "cpu_s": 181.35,
+  "load1_before": 5.06,
+  "load1_after": 5.19,
+  "other_cpu_s": 62.2,
+  "other_cpu_share": 0.249,
+  "commands": [
+   "/tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/src/build/bin/whisper-cli --model /tmp/claude-0/s/285623183620/scratchpad/bench-data/whisper/models/ggml-small.bin --file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/voa-120s.wav --language zh --output-srt --output-file /tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-p2t2 --no-prints --threads 2 --processors 2"
+  ],
+  "cues": 40,
+  "chars": 552,
+  "srt": "/tmp/claude-0/s/285623183620/scratchpad/bench-data/work/asr/x120-small-p2t2.srt",
+  "speed_x_realtime": 1.92
+ }
+]

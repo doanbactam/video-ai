@@ -1,5 +1,6 @@
 mod agent;
 mod background_cache;
+mod claude;
 mod clips;
 mod dubbing;
 mod extensions;
@@ -9,10 +10,12 @@ mod media;
 mod pipeline;
 mod provider;
 mod render;
+mod review;
 mod schedules;
 mod server;
 mod settings;
 mod subtitle;
+mod translate;
 mod ui;
 mod waveform;
 #[cfg(windows)]

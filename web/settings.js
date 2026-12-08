@@ -22,13 +22,14 @@ const authLabels = {
   stored: "Khóa đã lưu",
   environment: "Khóa từ biến môi trường",
   disabled: "Đã tắt gửi khóa",
-  local: "Nhận dạng cục bộ",
+  local: "Chạy trên máy này",
 };
 const fieldLabels = {
   name: "Tên nhà cung cấp",
   address: "Địa chỉ API",
   model: "Mã mô hình",
   asr_engine: "Cách nhận dạng",
+  translation_engine: "Cách dịch",
   tts_engine: "Nhà cung cấp giọng đọc đang dùng",
   model_path: "Đường dẫn mô hình GGML",
   voice: "Mã giọng mặc định",
@@ -114,13 +115,17 @@ function renderField(field) {
   const label = node("label", "", fieldLabels[field.kind]);
   label.htmlFor = id;
   const unlocked = field.source !== "environment";
-  const input = node(["asr_engine", "tts_engine"].includes(field.kind) ? "select" : "input");
+  const input = node(["asr_engine", "translation_engine", "tts_engine"].includes(field.kind) ? "select" : "input");
   input.id = id;
   input.disabled = !unlocked;
   if (field.kind === "asr_engine") {
     addOption(input, "", "Mặc định");
     addOption(input, "openai", "API tương thích OpenAI");
     addOption(input, "whisper-cli", "whisper.cpp cục bộ");
+  } else if (field.kind === "translation_engine") {
+    addOption(input, "", "Mặc định");
+    addOption(input, "openai", "API tương thích OpenAI");
+    addOption(input, "claude-code", "Claude Code (gói Claude đã đăng nhập)");
   } else if (field.kind === "tts_engine") {
     addOption(input, "openai", "API tương thích OpenAI");
     addOption(input, "elevenlabs", "ElevenLabs");

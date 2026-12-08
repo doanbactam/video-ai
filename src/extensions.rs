@@ -174,6 +174,8 @@ fn save<T: Serialize>(directory: &Path, id: &str, value: &T, replace: bool) -> R
     Ok(())
 }
 
+pub const MAX_AGENT_SKILLS: usize = 4;
+
 pub fn agent_context(
     data: &Path,
     project_id: &str,
@@ -182,7 +184,7 @@ pub fn agent_context(
     use_memory: bool,
 ) -> Result<String> {
     validate_scope(Some(project_id), thread_id)?;
-    ensure!(skills.len() <= 4, "Chọn tối đa 4 Skills");
+    ensure!(skills.len() <= MAX_AGENT_SKILLS, "Chọn tối đa 4 Skills");
     let root = data.join("extensions");
     let mut context = String::new();
     for id in skills {

@@ -1,0 +1,45 @@
+{
+  "dataset": "bench/data/en-vi/sherlock-holmes-2009",
+  "damage_plan": {
+    "untranslated": 73,
+    "blank": 30,
+    "dropped": 15,
+    "verbose": 74
+  },
+  "reference_as_hypothesis": {
+    "chrf_pp": 100.0,
+    "bleu": 100.0,
+    "empty_or_missing_rate": 0.0,
+    "untranslated_rate": 0.0054,
+    "number_mismatch_rate": 0.0,
+    "glossary_compliance": null,
+    "inconsistent_repeats_rate": 0.7193,
+    "over_cps_limit_rate": 0.3205,
+    "cue_count_matches_source": true
+  },
+  "damaged_hypothesis": {
+    "chrf_pp": 90.84,
+    "bleu": 85.14,
+    "empty_or_missing_rate": 0.0304,
+    "untranslated_rate": 0.0488,
+    "number_mismatch_rate": 0.8367,
+    "glossary_compliance": null,
+    "inconsistent_repeats_rate": 0.7547,
+    "over_cps_limit_rate": 0.3403,
+    "cue_count_matches_source": false
+  },
+  "expectations": {
+    "reference scores chrF++ 100": true,
+    "reference scores BLEU 100": true,
+    "reference checks equal the reference floor": true,
+    "reference has no empty or missing cue": true,
+    "damaged chrF++ drops": true,
+    "damaged BLEU drops": true,
+    "blank + dropped cues counted exactly": true,
+    "untranslated cues detected": true,
+    "number loss detected": true,
+    "reading speed regression detected": true,
+    "cue count mismatch detected": true
+  },
+  "passed": true
+}
